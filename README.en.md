@@ -17,6 +17,7 @@ A zero-dependency, modular quality-of-life and observability suite for Antigravi
 | Editor restarts mid-task or fans spin loudly from watcher/search indexing loops | **`agy-suite-core`** | `/doctor` diagnoses common causes and patches IDE/workspace settings with a comment-preserving JSONC patcher and `.agy-bak-*` backups. |
 | Shell commands or subagent waits hang indefinitely | **`agy-suite-core`** | Adds a compact `~1.2KB` Anti-Stall rule (`rules/AGENTS.md`) enforcing command timeouts and one-shot wait watchdogs. |
 | 100+ old conversations cluttering the sidebar | **`agy-suite-core`** | `/cleanup` safely archives idle conversations (`archived: true`, dry-run first), protecting current, running, pinned, and starred sessions without deleting transcripts. |
+| Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | `/rc` extracts raw `USER_INPUT` directives, touched files, and `CHECKPOINT` markers from local `transcript.jsonl` at 0 LLM tokens and isolates >12K extracts via a read-only `research` subagent. |
 | Context resets across sessions, or you want to queue tasks from another PC / bot | **`agy-suite-sync`** *(Opt-in / Labs)* | Provides cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional async Git sync, and a serverless `WORK_NOTES.md` Markdown inbox. |
 
 ---
@@ -34,6 +35,7 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - Read-only `/doctor` diagnostics + comment-preserving JSONC patcher (`.agy-bak-*` backups, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` watcher/search exclusions).
    - `/cleanup` safe bulk session archiver (`ConversationService` `archived: true`, dry-run default, never calls `DeleteConversation`).
+   - **`/rc` zero-token context recovery**: One-shot `--out auto` extraction from uncompressed `transcript.jsonl` (0-byte main-session stdout pollution) + size-gated `research` subagent cross-audit into Loss / Conflict / Contamination / Active Checklist (recommended every 2–3 compactions).
    - Compact `~1.2KB` Anti-Stall rules (`rules/AGENTS.md`) and `/setup` helper.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, Opt-in / Labs)**
    - Cache-safe 2-tier memory: hot `MEMORY.md` (`<9,500 chars` / `18KB` budget with `SessionStart` warning) + on-demand `MEMORY_ARCHIVE.md`.
@@ -54,7 +56,7 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
    - Every settings edit writes a timestamped `.agy-bak-*` backup and can be reverted via `--uninstall --restore-backups`. `~/.gemini/config/config.json` is never modified.
 
 > **Honest Disclosure**
-> - **100% Vibe-Coded Project**: All code, tests, and documentation in this repository were authored and iterated 100% through vibe coding with AI agents. While audited across 2 adversarial review passes and backed by `52` automated tests, please inspect the code and verify `npm test` and `--dry-run` output before applying it to your environment.
+> - **100% Vibe-Coded Project**: All code, tests, and documentation in this repository were authored and iterated 100% through vibe coding with AI agents. While audited across 2 adversarial review passes and backed by `57` automated tests, please inspect the code and verify `npm test` and `--dry-run` output before applying it to your environment.
 > - **Optional 1st-Person Restoration vs. Verbatim Reasoning**: The default offline `raw` mode displays Antigravity's reasoning summary verbatim with zero alteration. If you opt in to **1st-person monologue restoration (`gemini` mode)**, the translation and natural-phrasing polish step may slightly diverge from a literal 100% word-for-word translation of the original reasoning text (stay in `raw` mode whenever you need exact verbatim text).
 > - **Internal Surface Dependencies**: `transcript_full.jsonl`, `agy -p /usage`, `ConversationService`, and `antigravity.heartbeatIntervalMs` rely on Antigravity internal surfaces that may change across releases. Adapters are isolated and fail closed when schemas drift.
 > - **Git Remote Sync Trust Boundary**: Because `MEMORY.md` is always loaded into session rules, **anyone with push access to your `MEMORY.md` sync repository must be fully trusted** (use a private, single-owner repository only). `GEMINI.md` is **never synced by default** unless explicitly opted in via `"syncGeminiMd": true` in `sync/config.json`. Resolve merge conflicts explicitly with `memory-sync.mjs --resolve=local|remote`.
@@ -102,6 +104,23 @@ node install.mjs --uninstall
 # node install.mjs --uninstall --restore-backups
 ```
 
+### Option C: Install `/rc` Alone as a Standalone Skill
+
+`plugins/agy-suite-core/skills/rc/` is completely self-contained (`./scripts/recover-context.mjs`). Copy just that `rc/` folder if you only want `/rc` without the rest of AGY SUITE:
+
+```bash
+# Global install (available in all workspaces):
+# macOS / Linux:
+mkdir -p ~/.gemini/config/skills && cp -R ./plugins/agy-suite-core/skills/rc ~/.gemini/config/skills/rc
+# Windows PowerShell:
+Copy-Item -Recurse -Force ".\plugins\agy-suite-core\skills\rc" "$HOME\.gemini\config\skills\rc"
+
+# Or project-scoped install: copy to <project-root>/.agents/skills/rc/
+```
+
+> **FAQ — Isn't running `/rc` just another compaction?**  
+> Standard `/compact` compresses reasoning traces, huge tool outputs, and chatter together, causing early prohibitions to erode over successive summaries. `/rc` performs **Differential Grounding**: a zero-token local parser discards 100% of tool chatter, extracts verbatim `USER_INPUT` turns, touched files, and `CHECKPOINT` markers from uncompressed `transcript.jsonl`, and cross-audits only the Lost / Conflicting / Obsolete diff against your current state.
+
 ---
 
 ## Track 2 Expert & Integration Docs
@@ -110,6 +129,10 @@ node install.mjs --uninstall
 - [5-Minute Work-Notes Bridge Guide for Bots, Obsidian & n8n (`docs/WORK_NOTES_BRIDGE.md`)](./docs/WORK_NOTES_BRIDGE.md)
 - [OS-Specific Troubleshooting: AdGuard, PowerShell, macOS PATH, inotify (`docs/TROUBLESHOOTING.md`)](./docs/TROUBLESHOOTING.md)
 - [Agent Installation Runbook (`INSTALL_FOR_AGENTS.md`)](./INSTALL_FOR_AGENTS.md)
+
+## Credits
+
+- The **`/rc` (Context Recovery)** concept was inspired by **뉘신지 (`shift6035`)** on DCInside AI Utilize Gallery ([original post](https://gall.dcinside.com/ai_utilize/218689)), shared with permission and re-engineered with zero-token `transcript.jsonl` extraction and subagent isolation.
 
 ## License
 

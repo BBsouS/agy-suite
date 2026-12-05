@@ -72,6 +72,7 @@ If the sidecar pane is unavailable or you prefer opening the HUD in an external 
 | :--- | :--- | :--- |
 | `agy -p /usage` | `agy-suite-hud` | **Fail-closed**: schema parse error immediately clears cached quota and renders `—` (`ok: false, schemaError: true`). Transient CLI errors show a `stale` badge for at most `10 minutes` (`QUOTA_STALE_MAX_AGE_MS`), then expire to `—`. |
 | `transcript_full.jsonl` | `agy-suite-hud` | Missing/malformed lines are skipped safely; meter falls back to unavailable state without crashing the sidecar. |
+| `transcript.jsonl` (`brain/<id>/.system_generated/logs/`) | `agy-suite-core` (`/rc`) | Malformed lines are skipped safely; `--out auto` writes to `<brain>/<id>/scratch/rc_extract.md` and emits only a 1-line JSON summary to keep main context unpolluted. |
 | `ConversationService` (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`) | `agy-suite-core` (`/cleanup`) | Fails cleanly with an explicit message if env vars are absent (e.g., standalone terminal) or RPC fails. Dry-run by default; never invokes `DeleteConversation`. |
 | `Antigravity IDE/User/settings.json` (`antigravity.heartbeatIntervalMs`) | `agy-suite-core` (`/doctor`) | Lexical string-aware JSONC parser validates candidate output with `JSON.parse()` before writing `.agy-bak-*` backup and atomic rename. Refuses mutation if existing JSONC is malformed. Never fabricates `User/settings.json` inside standalone Antigravity 2.0 (`%APPDATA%\antigravity\`). |
 
@@ -131,7 +132,7 @@ node install.mjs [options]
 ```text
 ~/.gemini/config/plugins/           # Installed static plugins (safe to reinstall/replace)
 ├── agy-suite-hud/                  # Sidecar HUD + offline reasoning core (+ install-meta.json)
-├── agy-suite-core/                 # doctor.mjs, archive-sessions.mjs, Anti-Stall rules, skills
+├── agy-suite-core/                 # doctor.mjs, archive-sessions.mjs, /rc skill (recover-context.mjs), Anti-Stall rules
 └── agy-suite-sync/                 # memory-sync.mjs, MEMORY-LOADER.md, /work-notes skill (+ install-meta.json)
 
 ~/.gemini/agy-suite/                # Persistent user data (preserved across upgrades)
@@ -139,3 +140,13 @@ node install.mjs [options]
 ├── hud/                            # HUD settings.json, optional secrets.json (0600), heartbeat
 └── sync/                           # config.json, sync-state.json, locks, sync-repo/ mirror
 ```
+
+---
+
+## 8. `/rc` Context Recovery Architecture (Differential Grounding)
+
+Unlike `/compact` (which repeatedly summarizes reasoning traces and noisy tool output, eroding early constraints), `/rc` performs **Differential Grounding** against the uncompressed local transcript:
+
+1. **Zero-Token Streaming Extraction (`recover-context.mjs --out auto`)**: Reads `<brain>/<id>/.system_generated/logs/transcript.jsonl` with zero external dependencies, strips system wrapper tags, masks credential patterns, counts `CHECKPOINT` compactions, preserves chronological `USER_INPUT` turns (70%/30% head/tail truncation for oversized pastes), and lists touched files plus masked key commands into `<brain>/<id>/scratch/rc_extract.md`. Only a 1-line JSON summary (`ok`, `conversationId`, `out`, `chars`, `checkpoints`, `turns`) is printed to stdout.
+2. **Size-Gated Isolation**: If `chars <= 12000`, the main agent reads `rc_extract.md` directly. If `chars > 12000`, the main agent delegates cross-auditing to a read-only `research` subagent without opening the extract in the main context, returning only a 4-part diff (Lost Early Constraints, Conflicting Directives, Contamination to Drop, Active Consensus Checklist).
+3. **Origin & Credits**: Concept inspired by **뉘신지 (`shift6035`)** on DCInside AI Utilize Gallery (`https://gall.dcinside.com/ai_utilize/218689`), shared with permission and re-engineered for zero-token local extraction.

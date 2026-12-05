@@ -17,6 +17,7 @@
 | 작업 중 에디터가 갑자기 재기동되거나 팬이 심하게 돌며 버벅임 | **`agy-suite-core`** | `/doctor`로 원인을 점검하고, 기존 주석을 보존한 채 백업(`.agy-bak-*`) 후 안전하게 설정을 패치합니다. |
 | 명령 실행이나 서브에이전트 대기 중 끝없이 멈춰 있음 | **`agy-suite-core`** | 약 `1.2KB`의 경량 멈춤 방지 수칙(`rules/AGENTS.md`)으로 타임아웃과 워치독 습관을 고정합니다. |
 | 오래된 대화방이 100개 넘게 쌓여 왼쪽 목록이 지저분함 | **`agy-suite-core`** | `/cleanup`으로 현재·실행 중·핀·별표 대화를 보호한 채 유휴 세션만 삭제 없이 안전하게 보관(`archived: true`)합니다. |
+| 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `/rc`가 로컬 `transcript.jsonl`에서 순수 사용자 지시 타임라인·압축 지점·수정 파일을 0-토큰 추출하고, `12,000자` 초과 시 읽기 전용 서브에이전트로 격리 대조해 손실·상충·오염·최종 체크리스트 4항목만 복원합니다. |
 | 새 대화를 열 때마다 이전 맥락을 잊어버리거나, 여러 PC/외부 봇과 작업 메모를 나누고 싶음 | **`agy-suite-sync`** *(선택 / Labs)* | 캐시를 깨지 않는 2단 기억장(`MEMORY.md` + `MEMORY_ARCHIVE.md`), 선택형 비동기 Git 동기화, 무서버 `WORK_NOTES.md` 인박스를 제공합니다. |
 
 ---
@@ -34,6 +35,7 @@
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - 읽기 전용 `/doctor` 환경 진단과 주석 보존형 JSONC 패처(`.agy-bak-*` 백업, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` 감시/검색 제외).
    - `/cleanup` 구형 유휴 세션 일괄 안전 아카이브(드라이런 기본, 삭제 API 호출 없음).
+   - **`/rc` 0-토큰 컨텍스트 리커버리**: 압축(`CHECKPOINT`)이 누적된 장수 세션에서 `--out auto` 1-샷 추출로 본체 오염 `0바이트`를 유지하며 초기 제약 손실·지시 상충·폐기 오염·최종 체크리스트를 복구합니다(권장 주기: 2~3회 압축마다).
    - `~1.2KB` 초경량 멈춤 방지 수칙(`rules/AGENTS.md`) 및 `/setup` 안내.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, 선택 / Labs)**
    - 캐시 보존형 2단 기억장: 상시 로드되는 `MEMORY.md`(`9,500자` / `18KB` 이하 유지, 초과 시 `SessionStart` 경고) + 온디맨드 `MEMORY_ARCHIVE.md`.
@@ -54,7 +56,7 @@
    - 설정을 수정할 때는 반드시 `.agy-bak-*` 백업을 만들고, `--uninstall --restore-backups`로 깔끔하게 되돌릴 수 있습니다. `~/.gemini/config/config.json`은 절대 수정하지 않습니다.
 
 > **정직한 기술 고지 (Honest Disclosure)**
-> - **100% 바이브 코딩 제작물**: 이 저장소의 코드·테스트·문서는 100% AI 에이전트와의 바이브 코딩으로 작성·검증되었습니다. 외부 모델 2패스 보안·품질 감사와 `52개` 자동 테스트를 거쳤지만, 실제 환경에 적용하기 전에는 반드시 `npm test`와 `--dry-run` 결과를 직접 확인하시고 사용하시기 바랍니다.
+> - **100% 바이브 코딩 제작물**: 이 저장소의 코드·테스트·문서는 100% AI 에이전트와의 바이브 코딩으로 작성·검증되었습니다. 외부 모델 2패스 보안·품질 감사와 `57개` 자동 테스트를 거쳤지만, 실제 환경에 적용하기 전에는 반드시 `npm test`와 `--dry-run` 결과를 직접 확인하시고 사용하시기 바랍니다.
 > - **속마음 1인칭 복원(Opt-In)의 원문 차이**: 기본 `raw` 모드는 추론 요약을 가공 없이 그대로 표시합니다. 다만 설정에서 선택형 **1인칭 독백 복원(`gemini` 모드)**을 켤 경우 번역 및 자연스러운 구어체 폴리싱 과정이 더해지므로, 출력 문장이 영문 원문 추론과 100% 직역 수준으로 일치하지 않을 수 있습니다(원문 그대로 보려면 기본 `raw` 모드를 사용하십시오).
 > - **내부 규격 의존성**: `transcript_full.jsonl`, `agy -p /usage`, `ConversationService`, `antigravity.heartbeatIntervalMs`는 Antigravity의 비공개 내부 인터페이스에 의존하므로 향후 업데이트에 따라 동작이 달라질 수 있습니다. 이를 대비해 어댑터를 격리하고 파싱 실패 시 추측치를 띄우지 않는 `fail-closed` 방식으로 설계했습니다.
 > - **Git 원격 동기화 신뢰 경계**: `MEMORY.md`는 `rules/`로 상시 로드되므로, 원격 저장소에 **푸시 권한이 있는 모든 주체는 완전 신뢰 대상**으로 간주해야 합니다(본인 단독 비공개 저장소만 사용). `GEMINI.md`는 기본값에서 **절대 동기화되지 않으며**, `sync/config.json`에서 `"syncGeminiMd": true`로 명시적 옵트인한 경우에만 추적됩니다. 충돌 복구가 필요할 때는 `memory-sync.mjs --resolve=local|remote`를 사용합니다.
@@ -102,6 +104,24 @@ node install.mjs --uninstall
 # node install.mjs --uninstall --restore-backups
 ```
 
+### 방법 C: `/rc` 스킬만 단독 설치 (AGY SUITE 전체 없이 가볍게 사용)
+
+`plugins/agy-suite-core/skills/rc/` 폴더는 상대 경로(`./scripts/recover-context.mjs`)만 사용하는 자기완결형 스킬입니다. 전체 스위트 대신 `/rc`만 쓰고 싶다면 해당 `rc` 폴더만 복사하면 됩니다.
+
+```bash
+# 전역 설치 (모든 워크스페이스에서 /rc 사용)
+# Windows PowerShell:
+Copy-Item -Recurse -Force ".\plugins\agy-suite-core\skills\rc" "$HOME\.gemini\config\skills\rc"
+# macOS / Linux:
+mkdir -p ~/.gemini/config/skills && cp -R ./plugins/agy-suite-core/skills/rc ~/.gemini/config/skills/rc
+
+# 특정 프로젝트 전용 설치:
+# <project-root>/.agents/skills/rc/ 로 복사
+```
+
+> **FAQ — 요약을 한 번 더 하면 일반 `/compact`와 뭐가 다른가요?**  
+> 일반 `/compact`는 추론·대형 툴 출력·잡담까지 뒤섞인 수십만 토큰을 한 번에 뭉뚱그려 덮어쓰므로 압축이 겹칠수록 초기 사용자 제약이 증발합니다. 반면 `/rc`는 0-토큰 파서가 로컬 원본 `transcript.jsonl`에서 툴 출력과 잡담을 `100%` 버리고 **순수 `USER_INPUT` 원문 타임라인·수정 파일·압축 지점**만 발췌한 뒤 현재 활성 컨텍스트와 대조해 누락·상충·오염·최종 체크리스트 Diff만 복원하는 **원본 대조 복구(Differential Grounding)** 방식입니다.
+
 ---
 
 ## 전문가 및 상세 문서 (Track 2 Docs)
@@ -110,6 +130,10 @@ node install.mjs --uninstall
 - [외부 봇·모바일·Obsidian 연동 가이드 (`docs/WORK_NOTES_BRIDGE.md`)](./docs/WORK_NOTES_BRIDGE.md)
 - [OS별 트러블슈팅: AdGuard·PowerShell·macOS PATH·inotify (`docs/TROUBLESHOOTING.md`)](./docs/TROUBLESHOOTING.md)
 - [에이전트용 설치 런북 (`INSTALL_FOR_AGENTS.md`)](./INSTALL_FOR_AGENTS.md)
+
+## 출처 (Credits)
+
+- **`/rc` (Context Recovery)** 개념은 디시인사이드 AI 활용 마이너 갤러리 **`뉘신지 (shift6035)`** 님의 [원본 아이디어 글](https://gall.dcinside.com/ai_utilize/218689)에서 영감을 받아 작성자 허가 하에 Antigravity `transcript.jsonl` 0-토큰 추출 및 서브에이전트 격리 구조로 개량했습니다.
 
 ## License
 

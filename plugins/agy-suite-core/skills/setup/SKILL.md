@@ -15,7 +15,7 @@ AGY SUITE ships as **3 independently toggleable static plugins** so users can en
 Share these clickable Customizations links with the user so they can toggle any module directly:
 
 - [AGY SUITE — HUD](customization://agy-suite-hud) — Right-pane reasoning, auto-calibrating compaction meter, and fail-closed quota HUD.
-- [AGY SUITE — Core](customization://agy-suite-core) — `/doctor` diagnostics, comment-preserving JSONC patcher, `/cleanup` session archiver, and compact Anti-Stall rules.
+- [AGY SUITE — Core](customization://agy-suite-core) — `/doctor` diagnostics, comment-preserving JSONC patcher, `/cleanup` session archiver, `/rc` zero-token context recovery, and compact Anti-Stall rules.
 - [AGY SUITE — Memory & Bridge](customization://agy-suite-sync) — Opt-in 2-tier `MEMORY.md` loader, local or multi-PC async Git sync, and serverless `WORK_NOTES.md` bridge.
 
 ## Reconfigure or Uninstall via CLI

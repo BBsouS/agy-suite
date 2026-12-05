@@ -1,9 +1,9 @@
 {
   "name": "agy-suite",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "AGY SUITE — Modular Antigravity QoL & Observability Suite (Sidecar Reasoning/Compaction/Quota HUD, Stability Doctor & Session Cleanup, Cache-Safe 2-Tier Memory & Work-Notes Bridge) with zero external dependencies.",
+  "description": "AGY SUITE — Modular Antigravity QoL & Observability Suite (Sidecar Reasoning/Compaction/Quota HUD, Stability Doctor, Session Cleanup & /rc Zero-Token Context Recovery, Cache-Safe 2-Tier Memory & Work-Notes Bridge) with zero external dependencies.",
   "engines": {
     "node": ">=18.0.0"
   },

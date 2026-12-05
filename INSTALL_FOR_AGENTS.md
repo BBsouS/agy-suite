@@ -45,7 +45,7 @@ Use `ask_question` (or ask concisely in chat if unavailable) to confirm what the
 
 1. **Plugins to install / 설치할 플러그인** (multi-select):
    - `(Recommended) agy-suite-hud` — Right-pane reasoning tabs + auto-calibrating compaction & fail-closed quota HUD (offline `raw` by default)
-   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `~1.2KB` Anti-Stall rules
+   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `/rc` zero-token context recovery, `~1.2KB` Anti-Stall rules
    - `agy-suite-sync (Labs)` — Cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional async Git sync & `WORK_NOTES.md` inbox
 2. **Optional flags / 추가 옵션** (multi-select):
    - `--apply-settings` — Apply comment-preserving JSONC settings patch (`heartbeatIntervalMs: 0`, `**/antigravity/**` exclusions) with `.agy-bak-*` backup
