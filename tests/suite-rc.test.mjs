@@ -197,3 +197,12 @@ test('rc SKILL.md contract: frontmatter name, relative script path, --out auto, 
   assert.ok(md.includes('뉘신지'), 'SKILL.md must credit original author');
   assert.ok(md.includes('shift6035'), 'SKILL.md must credit original author ID');
 });
+
+test('rc SKILL.md v1.2.0 contract: Neon High+ floor, Hydrogen/flash guard, optional /rc opus, and 5-part Unverified separation', () => {
+  const md = fs.readFileSync(RC_SKILL_MD, 'utf8');
+  assert.ok(md.includes('Neon High'), 'SKILL.md must set Neon High+ default auditor floor');
+  assert.ok(md.includes('Hydrogen'), 'SKILL.md must warn against lightweight Hydrogen downgrade');
+  assert.ok(md.includes('/rc opus'), 'SKILL.md must document opt-in /rc opus escalation');
+  assert.ok(md.includes('--disable-slash-commands'), 'SKILL.md must use --disable-slash-commands for headless agy -p');
+  assert.ok(md.includes('Unverified / Inferred Claims'), 'SKILL.md must require strict Unverified / Inferred separation');
+});
