@@ -1,7 +1,7 @@
 {
   "name": "agy-suite-core",
   "displayName": "AGY SUITE — Core",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "AGY SUITE Core — Zero-dependency environment diagnostics (/doctor), comment-preserving JSONC settings patcher, safe bulk session archiver (/cleanup), zero-token compaction context recovery (/rc), and compact anti-stall agent rules.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/BBsouS/agy-suite",
