@@ -17,7 +17,7 @@ A zero-dependency, modular quality-of-life and observability suite for Antigravi
 | Editor restarts mid-task or fans spin loudly from watcher/search indexing loops | **`agy-suite-core`** | `/doctor` diagnoses common causes and patches IDE/workspace settings with a comment-preserving JSONC patcher and `.agy-bak-*` backups. |
 | Shell commands or subagent waits hang indefinitely | **`agy-suite-core`** | Adds a compact `~1.2KB` Anti-Stall rule (`rules/AGENTS.md`) enforcing command timeouts and one-shot wait watchdogs. |
 | 100+ old conversations cluttering the sidebar | **`agy-suite-core`** | `/cleanup` safely archives idle conversations (`archived: true`, dry-run first), protecting current, running, pinned, and starred sessions without deleting transcripts. |
-| Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | `/rc` extracts `CHECKPOINT`-grouped `USER_INPUT` & `ask_question` Q/A timelines, touched files (`[MISSING]`), exit-code-paired `Verification`/`Other` commands, and an Artifacts index from local `transcript.jsonl` at 0 LLM tokens, then isolates >12K extracts via `Neon High`+ auditing (or opt-in `/rc opus`) into 5 sections including strict Unverified/Inferred separation. |
+| Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | `/rc` recovers constraints and decisions from local logs, compares checks with applied edits, and reports the next action in 5–10 lines. |
 | Context resets across sessions, or you want to queue tasks from another PC / bot | **`agy-suite-sync`** *(Opt-in / Labs)* | Provides cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional async Git sync, and a serverless `WORK_NOTES.md` Markdown inbox. |
 
 ---
@@ -35,7 +35,7 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - Read-only `/doctor` diagnostics + comment-preserving JSONC patcher (`.agy-bak-*` backups, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` watcher/search exclusions).
    - `/cleanup` safe bulk session archiver (`ConversationService` `archived: true`, dry-run default, never calls `DeleteConversation`).
-   - **`/rc` zero-token context recovery (`v1.3.0`)**: One-shot `--out auto` extraction from uncompressed `transcript.jsonl` (0-byte main-session stdout pollution) featuring 1-pass command exit-code pairing (`[exit=0]`/`[bg->exit=0]`) + `Verification`/`Other` bucket split, `CHECKPOINT` epoch grouping, `ask_question` Q/A timeline recovery, full-surface secret masking (`USER_INPUT`, JSON keys, JWT/PEM/URL creds), adaptive tiered budget (`--last-epochs`), untrusted-data boundary header, and scratch-file summary passing (`rc_summary.md`). Enforces a `Neon High`+ auditor floor (blocks lightweight `Hydrogen`/`flash` downgrades with an `Orchestrator` headless `agy -p` fallback) into 5 sections: Loss / Conflict / Contamination / **Unverified Claims** / Active Checklist, plus opt-in **`/rc opus`** cross-vendor auditing using Antigravity's separate Claude quota pool for 25+ turn sessions.
+   - **`/rc` zero-token context recovery (`v2.0.0`)** uses `--brief --no-fs-check --out auto`. It restores matching truncated turns, masks secrets and flags stale or missing checks. Read eligible extracts up to 12,000 characters directly. Larger packets require isolated Neon High+ review. `/rc opus` is opt-in. Git inspection is off by default.
    - Compact `~1.2KB` Anti-Stall rules (`rules/AGENTS.md`) and `/setup` helper.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, Opt-in / Labs)**
    - Cache-safe 2-tier memory: hot `MEMORY.md` (`<9,500 chars` / `18KB` budget with `SessionStart` warning) + on-demand `MEMORY_ARCHIVE.md`.
@@ -119,7 +119,7 @@ Copy-Item -Recurse -Force ".\plugins\agy-suite-core\skills\rc" "$HOME\.gemini\co
 ```
 
 > **FAQ — Isn't running `/rc` just another compaction?**  
-> Standard `/compact` compresses reasoning traces, huge tool outputs, and chatter together, causing early prohibitions to erode over successive summaries. `/rc` performs **Differential Grounding**: a zero-token local parser discards 100% of tool chatter, extracts `CHECKPOINT`-grouped `USER_INPUT` + `ask_question` Q/A timelines, touched files, and exit-code-paired commands from uncompressed `transcript.jsonl`, and cross-audits a strict **5-part diff** (Lost / Conflicting / Contamination / **Unverified** / Active Checklist) against your current state.
+> `/compact` summarizes a session. `/rc` compares current assumptions with the original user requests, interactive answers and tool results. The audit stays private. The brief is limited to 800 characters and at most two decisions.
 
 ---
 

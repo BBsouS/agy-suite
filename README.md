@@ -17,7 +17,7 @@
 | 작업 중 에디터가 갑자기 재기동되거나 팬이 심하게 돌며 버벅임 | **`agy-suite-core`** | `/doctor`로 원인을 점검하고, 기존 주석을 보존한 채 백업(`.agy-bak-*`) 후 안전하게 설정을 패치합니다. |
 | 명령 실행이나 서브에이전트 대기 중 끝없이 멈춰 있음 | **`agy-suite-core`** | 약 `1.2KB`의 경량 멈춤 방지 수칙(`rules/AGENTS.md`)으로 타임아웃과 워치독 습관을 고정합니다. |
 | 오래된 대화방이 100개 넘게 쌓여 왼쪽 목록이 지저분함 | **`agy-suite-core`** | `/cleanup`으로 현재·실행 중·핀·별표 대화를 보호한 채 유휴 세션만 삭제 없이 안전하게 보관(`archived: true`)합니다. |
-| 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `/rc`가 로컬 `transcript.jsonl`에서 `CHECKPOINT` 에폭별 `USER_INPUT`·`ask_question` Q/A·수정 파일(`[MISSING]`)·종료 코드 페어링 커맨드(`Verification`/`Other`)·아티팩트 인덱스를 0-토큰 추출하고, `12,000자` 초과 시 `Neon High` 이상(또는 선택형 `/rc opus`)으로 격리 대조해 손실·상충·오염·미확인 추정·최종 체크리스트 5항목만 복원합니다. |
+| 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `/rc`가 로컬 기록에서 제약과 결정을 복원하고 실제 수정 내역과 검증 결과를 대조해 다음 할 일을 5~10줄로 알려 줍니다. |
 | 새 대화를 열 때마다 이전 맥락을 잊어버리거나, 여러 PC/외부 봇과 작업 메모를 나누고 싶음 | **`agy-suite-sync`** *(선택 / Labs)* | 캐시를 깨지 않는 2단 기억장(`MEMORY.md` + `MEMORY_ARCHIVE.md`), 선택형 비동기 Git 동기화, 무서버 `WORK_NOTES.md` 인박스를 제공합니다. |
 
 ---
@@ -35,7 +35,7 @@
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - 읽기 전용 `/doctor` 환경 진단과 주석 보존형 JSONC 패처(`.agy-bak-*` 백업, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` 감시/검색 제외).
    - `/cleanup` 구형 유휴 세션 일괄 안전 아카이브(드라이런 기본, 삭제 API 호출 없음).
-   - **`/rc` 0-토큰 컨텍스트 리커버리 (`v1.3.0`)**: 압축(`CHECKPOINT`)이 누적된 장수 세션에서 `--out auto` 1-샷 추출로 본체 오염 `0바이트`를 유지하며 초기 제약 손실·지시 상충·폐기 오염·**미확인 추정 분리(`Unverified`)**·최종 체크리스트 5항목을 복구합니다. 1-패스 커맨드 종료 코드 페어링(`[exit=0]`/`[bg->exit=0]`) 및 `Verification`/`Other` 버킷 분리, `CHECKPOINT` 에폭 그룹핑, `ask_question` Q/A 복구, 전면 시크릿 마스킹(`USER_INPUT`·JSON 키·JWT/PEM/URL), 적응형 티어 예산(`--last-epochs`), 비신뢰 데이터 경계 헤더 및 `scratch/rc_summary.md` 경로 전달을 지원합니다. 기본 감사 모델은 `Neon High` 이상(경량 `Hydrogen`/`flash` 강등 금지, `Orchestrator` 헤드리스 `agy -p` 폴백)이며, 25턴 이상 초대형 세션에서는 분리된 Claude 쿼터 풀을 쓰는 선택형 **`/rc opus`** 이종 교차 감사를 지원합니다.
+   - **`/rc` 0-토큰 컨텍스트 복구(`v2.0.0`)**는 `--brief --no-fs-check --out auto`로 실행합니다. 일치하는 원문이 있으면 잘린 발화를 복원하고, 민감 정보를 가리고, 수정 후 재검증이 필요한 항목을 표시합니다. 12,000자 이하의 완전한 추출본은 직접 대조하고 초과 시 Neon High 이상으로 격리 검토합니다. `/rc opus`는 명시적으로 요청할 때만 사용하며 Git 조회는 기본적으로 꺼져 있습니다.
    - `~1.2KB` 초경량 멈춤 방지 수칙(`rules/AGENTS.md`) 및 `/setup` 안내.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, 선택 / Labs)**
    - 캐시 보존형 2단 기억장: 상시 로드되는 `MEMORY.md`(`9,500자` / `18KB` 이하 유지, 초과 시 `SessionStart` 경고) + 온디맨드 `MEMORY_ARCHIVE.md`.
@@ -120,7 +120,7 @@ mkdir -p ~/.gemini/config/skills && cp -R ./plugins/agy-suite-core/skills/rc ~/.
 ```
 
 > **FAQ — 요약을 한 번 더 하면 일반 `/compact`와 뭐가 다른가요?**  
-> 일반 `/compact`는 추론·대형 툴 출력·잡담까지 뒤섞인 수십만 토큰을 한 번에 뭉뚱그려 덮어쓰므로 압축이 겹칠수록 초기 사용자 제약이 증발합니다. 반면 `/rc`는 0-토큰 파서가 로컬 원본 `transcript.jsonl`에서 툴 잡음을 `100%` 버리고 **`CHECKPOINT` 에폭별 순수 `USER_INPUT` + `ask_question` Q/A 타임라인·수정 파일·종료 코드 페어링 커맨드**만 발췌한 뒤 현재 활성 컨텍스트와 대조해 손실·상충·오염·미확인 추정(`Unverified`)·최종 체크리스트 **5항목 Diff**만 복원하는 **원본 대조 복구(Differential Grounding)** 방식입니다.
+> `/compact`는 세션을 요약합니다. `/rc`는 현재 이해한 내용을 원래 요청, 질의응답, 도구 실행 결과와 대조합니다. 상세 검토는 내부에 남기고 800자 이내로 요약해 결정할 사항을 최대 두 건만 묻습니다.
 
 ---
 
