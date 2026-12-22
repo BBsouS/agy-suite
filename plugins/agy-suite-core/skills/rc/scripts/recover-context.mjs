@@ -570,25 +570,166 @@ function externalKind(cmd) {
   return '';
 }
 
-// Only the last command can own the recorded exit. Accept literal setup statements,
-// never pipelines, substitutions, output commands or arbitrary shell expressions.
-function parseCheck(raw, cwd) {
-  if (/[`|<>&]/.test(raw.replaceAll('&&', ''))) return null;
-  const parts = raw.replace(/;$/, '').split(/(?:;|&&|[\r\n])\s*/).map(part => part.trim());
-  if (parts.some(part => !part)) return null;
-  const last = parts.pop();
-  for (const part of parts) {
-    if (/^\$(?:env:)?\w+\s*=\s*(?:"[^"$]*"|'[^']*'|[\w./:\\@+-]+)$/i.test(part)) continue;
-    const change = part.match(LOCATION);
-    if (!change) return null;
-    const dir = change[1] || change[2] || change[3];
-    cwd = normalizePath(rootedPath(dir) ? dir : cwd + '/' + dir);
+const SCRATCH_TEMP_RE = /(?:^|[\\/])(?:scratch|temp|tmp)[\\/]|\.tmp$/i;
+const SPOOF_SEG_RE = /^(?:alias|unalias|function|eval|source|Set-Alias|New-Alias)(?:\s|$)|^\.\s+\S/i;
+const EXIT_STMT_RE = /(?:^|[\s({;])exit(?:\s|$|[)}])/i;
+const CONTROL_KW_RE = /^(?:if|else|elif|then|fi|for|foreach|while|until|do|done|case|esac|try|catch|finally|switch)(?=[\s({;]|$)/i;
+const BLOCK_OPEN_RE = /^(?:if|for|foreach|while|until|case)(?=[\s({;]|$)/i;
+const BLOCK_CLOSE_RE = /^(?:fi|done|esac)(?=[\s;]|$)/i;
+const POP_LOCATION_RE = /^(?:Pop-Location|popd)\s*$/i;
+const DYNAMIC_LOCATION_RE = /^(?:cd|Push-Location|Set-Location)(?:\s|$)/i;
+const VERIFY_SCRIPT_EXT_RE = /\.(?:js|mjs|cjs|ts|py)$/i;
+const VERIFY_SCRIPT_STEM_RE = /(?:^|[._-])(?:verify|test|spec|audit|e2e|smoke|doctor)(?:[._-]|$)/i;
+
+function splitShellStatements(raw) {
+  const s = String(raw || '');
+  const statements = [];
+  let segs = [];
+  let buf = '';
+  let inSingle = false;
+  let inDouble = false;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let hasUnsafeOp = false;
+  let hasBrace = false;
+  let sawAnd = false;
+
+  const flushStatement = () => {
+    const trimmed = buf.trim();
+    if (sawAnd && !trimmed) return false;
+    if (trimmed) segs.push(trimmed);
+    if (segs.length > 0) {
+      statements.push({ segs, hasUnsafeOp, hasBrace });
+    }
+    segs = [];
+    buf = '';
+    hasUnsafeOp = false;
+    hasBrace = false;
+    sawAnd = false;
+    return true;
+  };
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    const next = s[i + 1];
+
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      buf += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && (next === '"' || next === '\\')) {
+        buf += ch + next;
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      buf += ch;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+      buf += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      buf += ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      buf += ch;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth === 0) return null;
+      parenDepth -= 1;
+      buf += ch;
+      continue;
+    }
+    if (ch === '{') {
+      if (parenDepth === 0 && braceDepth === 0) hasBrace = true;
+      braceDepth += 1;
+      buf += ch;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth === 0) return null;
+      braceDepth -= 1;
+      buf += ch;
+      continue;
+    }
+
+    if (parenDepth === 0 && braceDepth === 0) {
+      if (ch === ';' || ch === '\n' || ch === '\r') {
+        if (ch === '\r' && next === '\n') i += 1;
+        if (!flushStatement()) return null;
+        continue;
+      }
+      if (ch === '&' && next === '&') {
+        const trimmed = buf.trim();
+        if (!trimmed) return null;
+        segs.push(trimmed);
+        buf = '';
+        sawAnd = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '|' && next === '|') {
+        hasUnsafeOp = true;
+        buf += '||';
+        i += 1;
+        continue;
+      }
+      if (ch === '|' || ch === '&' || ch === '`') {
+        hasUnsafeOp = true;
+        buf += ch;
+        continue;
+      }
+    }
+
+    buf += ch;
   }
-  // Quoted literals must be whole arguments. Keep spaces inside a path intact.
+
+  if (inSingle || inDouble || parenDepth !== 0 || braceDepth !== 0) return null;
+  if (!flushStatement()) return null;
+  return statements;
+}
+
+function matchVerifyScript(args) {
+  let idx = -1;
+  if (args[0] === 'node') {
+    idx = 1;
+    while (idx < args.length && /^--(?:no-warnings|enable-source-maps|experimental-[\w-]+)$/i.test(args[idx])) {
+      idx += 1;
+    }
+  } else if (args[0] === 'python' || args[0] === 'python3') {
+    idx = 1;
+    while (idx < args.length && /^-(?:u|B)$/.test(args[idx])) {
+      idx += 1;
+    }
+  } else if (args[0] === 'uv' && args[1] === 'run' && (args[2] === 'python' || args[2] === 'python3')) {
+    idx = 3;
+    while (idx < args.length && /^-(?:u|B)$/.test(args[idx])) {
+      idx += 1;
+    }
+  }
+  if (idx < 0 || idx >= args.length) return '';
+  const scriptArg = args[idx];
+  if (!scriptArg || scriptArg.startsWith('-') || !VERIFY_SCRIPT_EXT_RE.test(scriptArg)) return '';
+  const base = path.posix.basename(normalizePath(scriptArg));
+  const stem = base.replace(VERIFY_SCRIPT_EXT_RE, '');
+  return VERIFY_SCRIPT_STEM_RE.test(stem) ? scriptArg : '';
+}
+
+function parseCheckSegment(seg, effectiveCwd, cwdUncertain) {
   const token = /(?:"([^"]+)"|'([^']+)'|([^\s"']+))(?:[ \t]+|$)/y;
   const args = [];
-  while (token.lastIndex < last.length) {
-    const match = token.exec(last);
+  while (token.lastIndex < seg.length) {
+    const match = token.exec(seg);
     if (!match || (!args.length && !match[3])) return null;
     const arg = match[1] || match[2] || match[3];
     if (!/^[\p{L}\p{N}_./:\\@ =+-]+$/u.test(arg) || arg.trim() !== arg ||
@@ -596,30 +737,208 @@ function parseCheck(raw, cwd) {
         /^(?:-h|-V)$/.test(arg)) return null;
     args.push(arg);
   }
+  if (!args.length) return null;
   if (args[0] === 'node' && args.some(a => /^(?:-v|-p|--print|-e|--eval)$/.test(a))) return null;
+  const baseRunner = args[0] === 'npx' ? (args[1] || '') : args[0];
+  if (/^(?:eslint|jest|vitest|playwright|tsc)$/.test(baseRunner) && args.includes('-v')) return null;
   const command = args.join(' ')
     .replace(/^npx (?=(?:vitest|jest|mocha|playwright|eslint|tsc)\b)/, '')
     .replace(/^(?:(?:python3? -m|uv run) )(?=pytest\b)/, '');
-  const coverage = coverageFor(command, args);
-  if (args.some(a => a.includes(' ')) && !coverage.target) return null;
-  const kind = checkKind(command);
-  if (!kind) return null;
-  return { kind, cwd, coverage, display: last, identity: JSON.stringify([cwd, parts, args]) };
+  let kind = checkKind(command, args);
+  let coverage;
+  if (kind) {
+    coverage = coverageFor(command, args);
+  } else {
+    const scriptPath = matchVerifyScript(args);
+    if (!scriptPath) return null;
+    kind = 'script';
+    coverage = { target: null, targets: [], uncertain: true, script: scriptPath };
+  }
+  const knownPathArgs = new Set([coverage.target, ...(coverage.targets || []), coverage.script].filter(Boolean));
+  const allowedSpaceArgs = new Set([...knownPathArgs, ...(coverage.flagArgs || [])]);
+  if (args.some(a => a.includes(' ') && !allowedSpaceArgs.has(a))) return null;
+  if (cwdUncertain) coverage = { ...coverage, uncertain: true };
+  const normArgs = args.map(a => {
+    if (!knownPathArgs.has(a)) return a;
+    const np = normalizePath(a);
+    return /^[a-z]:\//i.test(np) ? np.toLowerCase() : np;
+  });
+  const normCwd = /^[a-z]:\//i.test(effectiveCwd) ? effectiveCwd.toLowerCase() : effectiveCwd;
+  return {
+    kind,
+    cwd: effectiveCwd,
+    coverage,
+    display: seg,
+    identity: JSON.stringify([normCwd, normArgs]),
+  };
 }
 
-function checkKind(command) {
+// Extract verification checks across quote-aware chained statements while
+// preserving fail-closed invariants against exit masking, spoofing, and control flow.
+function parseChecks(raw, cwd) {
+  const statements = splitShellStatements(raw);
+  if (!statements || statements.length === 0) return [];
+
+  let curCwd = cwd;
+  const dirStack = [];
+  let cwdUncertain = false;
+  let seenSpoof = false;
+  let controlDepth = 0;
+  const found = [];
+
+  for (let stmtIdx = 0; stmtIdx < statements.length; stmtIdx += 1) {
+    const stmt = statements[stmtIdx];
+    const isLastStatement = stmtIdx === statements.length - 1;
+    const firstSeg = stmt.segs[0] || '';
+
+    if (BLOCK_CLOSE_RE.test(firstSeg)) {
+      if (controlDepth > 0) controlDepth -= 1;
+      continue;
+    }
+    const opensBlock = BLOCK_OPEN_RE.test(firstSeg);
+    const isControl = CONTROL_KW_RE.test(firstSeg);
+    const unsafeStmt = stmt.hasUnsafeOp || stmt.hasBrace || isControl || controlDepth > 0;
+
+    if (stmt.segs.some(seg => SPOOF_SEG_RE.test(seg))) {
+      seenSpoof = true;
+    }
+
+    if (unsafeStmt) {
+      if (stmt.segs.some(seg => DYNAMIC_LOCATION_RE.test(seg) || POP_LOCATION_RE.test(seg))) {
+        cwdUncertain = true;
+      }
+      if (opensBlock && !stmt.hasBrace) controlDepth += 1;
+      continue;
+    }
+
+    let hadConditionalCd = false;
+    for (let segIdx = 0; segIdx < stmt.segs.length; segIdx += 1) {
+      const seg = stmt.segs[segIdx];
+      if (SPOOF_SEG_RE.test(seg)) {
+        seenSpoof = true;
+        continue;
+      }
+      if (POP_LOCATION_RE.test(seg)) {
+        if (dirStack.length > 0) curCwd = dirStack.pop();
+        else cwdUncertain = true;
+        if (segIdx > 0) hadConditionalCd = true;
+        continue;
+      }
+      const change = seg.match(LOCATION);
+      if (change) {
+        if (/^Push-Location\b/i.test(seg)) dirStack.push(curCwd);
+        const dir = change[1] || change[2] || change[3];
+        curCwd = normalizePath(rootedPath(dir) ? dir : curCwd + '/' + dir);
+        if (segIdx > 0) hadConditionalCd = true;
+        continue;
+      }
+      if (DYNAMIC_LOCATION_RE.test(seg)) {
+        cwdUncertain = true;
+        if (segIdx > 0) hadConditionalCd = true;
+        continue;
+      }
+      const parsed = parseCheckSegment(seg, curCwd, cwdUncertain);
+      if (parsed) {
+        if (seenSpoof) return [];
+        found.push({ ...parsed, stmtIdx, exitMasked: !isLastStatement });
+      }
+    }
+    if (hadConditionalCd) cwdUncertain = true;
+  }
+
+  if (found.length === 0) return [];
+  const earliestCheckStmt = Math.min(...found.map(f => f.stmtIdx));
+  for (let stmtIdx = earliestCheckStmt + 1; stmtIdx < statements.length; stmtIdx += 1) {
+    if (statements[stmtIdx].segs.some(seg => EXIT_STMT_RE.test(seg))) {
+      return [];
+    }
+  }
+  return found;
+}
+
+function checkKind(command, args) {
   if (/^(?:npm|pnpm|yarn) (?:run )?(?:test|verify|lint|typecheck|build|check)(?:\:[\w-]+)*(?: |$)/.test(command))
     return command.match(/ (?:run )?([\w-]+)/)[1];
   if (/^(?:node --test|pytest|vitest(?: run)?|jest|mocha|playwright test|cargo test|go test|make test)(?: |$)/.test(command)) return 'test';
   if (/^(?:eslint|tsc --noEmit|node --check [\w./:\\-]+)(?: |$)/.test(command)) return 'static';
+  if (Array.isArray(args) && args[0] === 'node' && args[1] === '--check' && args.length >= 3 && !args[2].startsWith('-')) return 'static';
   if (/^(?:cargo|go|make) build(?: |$)/.test(command)) return 'build';
   return '';
 }
 
+function buildCompoundCoverage(unmaskedChecks) {
+  const nonScript = unmaskedChecks.filter(p => p.kind !== 'script');
+  if (nonScript.length === 0) {
+    return {
+      kind: 'script',
+      cwd: unmaskedChecks[0].cwd || '.',
+      coverage: { target: null, targets: [], uncertain: true },
+    };
+  }
+  const uniqueCwds = new Set(nonScript.map(p => p.cwd || '.'));
+  const sameCwd = uniqueCwds.size === 1 ? nonScript[0].cwd || '.' : '.';
+  const hasBroad = nonScript.some(p => !p.coverage.target && !(p.coverage.targets && p.coverage.targets.length));
+  if (hasBroad) {
+    return {
+      kind: nonScript[0].kind,
+      cwd: sameCwd,
+      coverage: { target: null, targets: [], uncertain: true },
+    };
+  }
+  const merged = [];
+  const seen = new Set();
+  for (const p of nonScript) {
+    const rawTargets = p.coverage.targets?.length ? p.coverage.targets : p.coverage.target ? [p.coverage.target] : [];
+    for (const t of rawTargets) {
+      const resolved = uniqueCwds.size === 1 || rootedPath(t) || !p.cwd || p.cwd === '.'
+        ? t
+        : normalizePath(p.cwd + '/' + t);
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        merged.push(resolved);
+      }
+    }
+  }
+  return {
+    kind: nonScript[0].kind,
+    cwd: sameCwd,
+    coverage: { target: merged.length === 1 ? merged[0] : null, targets: merged, uncertain: true },
+  };
+}
+
 function deriveEvidence(events, gaps) {
-  const files = new Map(), runs = new Map(), groups = new Map(), aliases = new Map();
+  const files = new Map(), runs = new Map(), compoundRuns = new Map(), groups = new Map(), aliases = new Map();
+  const lastPassOrdinalByIdentity = new Map();
   const mutations = [];
   const checks = [];
+
+  function recordSingleRun(c, p, effectiveState, exitMaskedFlag) {
+    const key = p.identity;
+    const previous = runs.get(key);
+    const run = {
+      ...c,
+      check: p.kind,
+      cwd: p.cwd,
+      coverage: p.coverage,
+      display: p.display,
+      identity: p.identity,
+      state: effectiveState,
+      exitCode: exitMaskedFlag ? null : c.exitCode,
+      exitMasked: exitMaskedFlag,
+      count: (previous?.count || 0) + 1,
+      id: previous?.id || `C${runs.size + compoundRuns.size + 1}`,
+      lastPassRef: effectiveState === 'passed' ? ref(c) : previous?.lastPassRef || null,
+    };
+    if (previous?.state === 'running') {
+      checks.push(toCheck(previous, mutations));
+      run.id += 'r';
+    }
+    runs.set(key, run);
+    if (!exitMaskedFlag && effectiveState === 'passed') {
+      lastPassOrdinalByIdentity.set(key, c.ordinal);
+    }
+  }
+
   for (const c of events) {
     if (c.path) {
       const file = files.get(c.path) || { path: maskSecrets(c.path), attempted: 0, applied: 0,
@@ -633,16 +952,47 @@ function deriveEvidence(events, gaps) {
       if (state !== 'failed') mutations.push(c);
       if (state === 'unknown') gaps.push({ code: 'unknown-write', ref: ref(c), critical: false });
       files.set(c.path, file);
-    } else if (c.check) {
-      const key = c.identity;
-      const previous = runs.get(key);
-      const run = { ...c, count: (previous?.count || 0) + 1, id: previous?.id || `C${runs.size + 1}`,
-        lastPassRef: c.state === 'passed' ? ref(c) : previous?.lastPassRef || null };
-      if (previous?.state === 'running') {
-        checks.push(toCheck(previous, mutations));
-        run.id += 'r';
+    } else if (c.parsedChecks?.length) {
+      const maskedChecks = c.parsedChecks.filter(p => p.exitMasked);
+      const unmaskedChecks = c.parsedChecks.filter(p => !p.exitMasked);
+
+      for (const p of maskedChecks) {
+        const effectiveState = c.state === 'running' ? 'running' : 'unknown';
+        recordSingleRun(c, p, effectiveState, true);
       }
-      runs.set(key, run);
+
+      if (unmaskedChecks.length === 1) {
+        recordSingleRun(c, unmaskedChecks[0], c.state, false);
+      } else if (unmaskedChecks.length > 1) {
+        if (c.state === 'passed') {
+          for (const p of unmaskedChecks) {
+            recordSingleRun(c, p, 'passed', false);
+          }
+        } else {
+          const componentIdentities = [...new Set(unmaskedChecks.map(p => p.identity))];
+          const compoundKey = JSON.stringify(['compound', componentIdentities]);
+          const previous = compoundRuns.get(compoundKey);
+          const merged = buildCompoundCoverage(unmaskedChecks);
+          const run = {
+            ...c,
+            check: merged.kind,
+            cwd: merged.cwd,
+            coverage: merged.coverage,
+            display: unmaskedChecks.map(p => p.display).join(' && '),
+            identity: compoundKey,
+            componentIdentities,
+            exitMasked: false,
+            count: (previous?.count || 0) + 1,
+            id: previous?.id || `C${runs.size + compoundRuns.size + 1}`,
+            lastPassRef: previous?.lastPassRef || null,
+          };
+          if (previous?.state === 'running') {
+            checks.push(toCheck(previous, mutations));
+            run.id += 'r';
+          }
+          compoundRuns.set(compoundKey, run);
+        }
+      }
     } else if (c.operation) {
       if (c.alias && !aliases.has(c.alias)) aliases.set(c.alias, `A${aliases.size + 1}`);
       const aliasId = aliases.get(c.alias) || null;
@@ -657,9 +1007,16 @@ function deriveEvidence(events, gaps) {
     }
   }
   for (const run of runs.values()) checks.push(toCheck(run, mutations));
+  for (const run of compoundRuns.values()) {
+    const superseded = run.state === 'failed' &&
+      Array.isArray(run.componentIdentities) &&
+      run.componentIdentities.length > 0 &&
+      run.componentIdentities.every(id => (lastPassOrdinalByIdentity.get(id) ?? -1) > run.ordinal);
+    if (!superseded) checks.push(toCheck(run, mutations));
+  }
   for (const file of files.values()) {
     if (!file.applied && !file.unknown) continue;
-    const relevant = checks.filter(c => covers(c.scope, file.path, c.target));
+    const relevant = checks.filter(c => c.kind !== 'script' && covers(c.scope, file.path, c.target, c.targets));
     const exception = relevant.find(c => c.status !== 'verified');
     file.verification = file.unknown ? 'unknown' : exception?.status || (relevant.length ? 'verified' : 'unverified');
   }
@@ -668,57 +1025,157 @@ function deriveEvidence(events, gaps) {
 
 const rootedPath = p => /^(?:[a-z]:)?[\\/]/i.test(p);
 
-function covers(scope, file, target) {
+function matchesSingleTarget(scope, file, target) {
   let p = normalizePath(file);
   if (!scope || p === '..' || p.startsWith('../')) return false;
-  if (target) target = normalizePath(target);
-  if (/^[a-z]:\//i.test(p)) {
+  let sc = scope;
+  let t = target ? normalizePath(target) : null;
+  if (/^[a-z]:\//i.test(p) || (t && /^[a-z]:\//i.test(t))) {
     p = p.toLowerCase();
-    scope = scope.toLowerCase();
-    target = target?.toLowerCase();
+    sc = sc.toLowerCase();
+    t = t?.toLowerCase();
   }
-  if (scope === '.') {
-    if (!target) return true;
-    return p === target || (!rootedPath(target) && p.endsWith('/' + target));
+  if (sc === '.') {
+    if (!t) return true;
+    return p === t || (!rootedPath(t) && p.endsWith('/' + t));
   }
-  const prefix = scope.endsWith('/') ? scope : scope + '/';
+  const prefix = sc.endsWith('/') ? sc : sc + '/';
   if (!p.startsWith(prefix)) return false;
-  return !target || p === normalizePath(rootedPath(target) ? target : prefix + target);
+  return !t || p === normalizePath(rootedPath(t) ? t : prefix + t);
 }
+
+function covers(scope, file, target, targets) {
+  if (Array.isArray(targets) && targets.length > 0) {
+    return targets.some(t => matchesSingleTarget(scope, file, t));
+  }
+  return matchesSingleTarget(scope, file, target);
+}
+
+const SAFE_BOOL_FLAGS = new Set([
+  '--', '--runInBand', '--silent', '--ci', '--run', '-q',
+]);
+const VALUE_SCOPE_FLAGS = new Set([
+  '-k', '-t', '--test-name-pattern', '--grep', '--filter', '--prefix', '--config', '-c', '--reporter', '-m',
+  '--test-reporter', '--test-reporter-destination', '--test-concurrency', '--project', '--max-workers', '-w', '--ext', '--ignore-path', '--rule',
+]);
 
 // Targeted commands and scope-changing switches cannot certify an entire workspace.
 function coverageFor(command, args) {
-  const target = args.at(-1);
-  const base = args.slice(0, -1).join(' ');
-  if (/^(?:node --check|node --test|(?:python3? -m |uv run )?pytest|eslint)$/.test(base) && !target.startsWith('-')) {
-    return { target: target === '.' ? null : target, uncertain: false };
+  let runnerStart = -1;
+  let runnerKind = '';
+  if (args[0] === 'node' && (args[1] === '--check' || args[1] === '--test')) {
+    runnerStart = 2;
+    runnerKind = args[1];
+  } else if ((args[0] === 'python' || args[0] === 'python3') && args[1] === '-m' && args[2] === 'pytest') {
+    runnerStart = 3;
+    runnerKind = 'pytest';
+  } else if (args[0] === 'uv' && args[1] === 'run' && args[2] === 'pytest') {
+    runnerStart = 3;
+    runnerKind = 'pytest';
+  } else if (args[0] === 'pytest') {
+    runnerStart = 1;
+    runnerKind = 'pytest';
+  } else if (args[0] === 'npx') {
+    if (args[1] === 'vitest') {
+      runnerStart = args[2] === 'run' ? 3 : 2;
+      runnerKind = 'vitest';
+    } else if (args[1] === 'playwright' && args[2] === 'test') {
+      runnerStart = 3;
+      runnerKind = 'playwright';
+    } else if (args[1] === 'eslint' || args[1] === 'jest' || args[1] === 'mocha') {
+      runnerStart = 2;
+      runnerKind = args[1];
+    }
+  } else if (args[0] === 'vitest') {
+    runnerStart = args[1] === 'run' ? 2 : 1;
+    runnerKind = 'vitest';
+  } else if (args[0] === 'playwright' && args[1] === 'test') {
+    runnerStart = 2;
+    runnerKind = 'playwright';
+  } else if (args[0] === 'eslint' || args[0] === 'jest' || args[0] === 'mocha') {
+    runnerStart = 1;
+    runnerKind = args[0];
   }
+
+  if (runnerStart >= 0) {
+    const rest = args.slice(runnerStart);
+    const targets = [];
+    const flagArgs = [];
+    let hasScopeFlag = false;
+    let hasDotTarget = false;
+    for (let i = 0; i < rest.length; i += 1) {
+      const a = rest[i];
+      if (a === '--') continue;
+      if (a.startsWith('-')) {
+        if (SAFE_BOOL_FLAGS.has(a) || (a === '-v' && runnerKind === 'pytest')) continue;
+        hasScopeFlag = true;
+        if (a.includes('=')) {
+          const flagName = a.slice(0, a.indexOf('='));
+          if (VALUE_SCOPE_FLAGS.has(flagName)) flagArgs.push(a);
+        } else if (VALUE_SCOPE_FLAGS.has(a) && i + 1 < rest.length && !rest[i + 1].startsWith('-')) {
+          flagArgs.push(rest[i + 1]);
+          i += 1;
+        }
+        continue;
+      }
+      if (a === '.' || a === './') {
+        hasDotTarget = true;
+      } else {
+        targets.push(a);
+      }
+    }
+    if (hasDotTarget) {
+      return { target: null, targets: [], flagArgs, uncertain: hasScopeFlag };
+    }
+    if (targets.length > 0) {
+      return { target: targets.length === 1 ? targets[0] : null, targets, flagArgs, uncertain: hasScopeFlag };
+    }
+    return { target: null, targets: [], flagArgs, uncertain: hasScopeFlag || runnerKind === 'eslint' || runnerKind === '--check' };
+  }
+
   const broad = /^(?:(?:npm|pnpm|yarn) (?:run )?[\w:-]+|node --test|(?:python3? -m |uv run )?pytest|(?:npx )?(?:vitest(?: run)?|jest|mocha|playwright test|tsc --noEmit|eslint \.)|(?:cargo|go|make) (?:test|build))(?: (?:--|--runInBand|--silent|--ci|--run|-q|-v|\.\/\.\.\.))*$/;
-  return { target: null, uncertain: !broad.test(command) };
+  return { target: null, targets: [], uncertain: !broad.test(command) };
 }
 
 function toCheck(run, mutations) {
   const scope = run.cwd || '.';
-  const { target, uncertain: limited } = run.coverage;
+  const { target, targets = [], uncertain: limited } = run.coverage;
   let uncertain = limited || /^(?:\.\.\/|\.\.$)|[$%]/.test(scope);
   let last = null;
-  for (const c of mutations) {
-    if (!covers(scope, c.path, target)) continue;
-    if (c.state !== 'passed') uncertain = true;
-    else if (!last || c.end.ordinal > last.end.ordinal) last = c;
+  if (run.check === 'script') {
+    const nonScratch = mutations.filter(m => !SCRATCH_TEMP_RE.test(m.path));
+    const pool = nonScratch.length > 0 ? nonScratch : mutations;
+    for (const c of pool) {
+      if (c.state !== 'passed') uncertain = true;
+      else if (!last || c.end.ordinal > last.end.ordinal) last = c;
+    }
+  } else {
+    for (const c of mutations) {
+      if (!covers(scope, c.path, target, targets)) continue;
+      if (c.state !== 'passed') uncertain = true;
+      else if (!last || c.end.ordinal > last.end.ordinal) last = c;
+    }
   }
   if (mutations.length && !last) uncertain = true;
-  const stale = last && last.end.ordinal >= run.ordinal;
+  const stale = Boolean(last && last.end.ordinal >= run.ordinal);
   const status = run.state !== 'passed' ? run.state : stale ? 'stale-after-pass' :
     uncertain ? 'unknown' : 'verified';
+  const reason = run.exitMasked && status === 'unknown'
+    ? (stale ? 'exit masked; mutation after launch' : 'exit masked by trailing statement')
+    : status === 'unknown'
+      ? (run.state === 'passed' ? 'uncertain coverage or write' : 'missing or conflicting result')
+      : stale && run.state === 'passed' ? 'mutation after launch' : status;
   return {
-    id: run.id, kind: run.check, scope: maskSecrets(scope), target: target && maskSecrets(target),
+    id: run.id, kind: run.check, scope: maskSecrets(scope),
+    target: target && maskSecrets(target),
+    targets: targets.map(t => maskSecrets(t)),
     command: maskSecrets(run.display), count: run.count, status,
+    exitMasked: Boolean(run.exitMasked),
+    staleAfterEdit: stale,
     startRef: ref(run), endRef: run.end ? ref(run.end) : null,
     startOrdinal: run.ordinal, endOrdinal: run.end?.ordinal ?? null,
     lastPassRef: run.lastPassRef, lastMutationRef: last ? ref(last) : null, exitCode: run.exitCode,
-    reason: status === 'unknown' ? run.state === 'passed' ? 'uncertain coverage or write' : 'missing or conflicting result'
-      : stale && run.state === 'passed' ? 'mutation after launch' : status,
+    reason,
   };
 }
 
@@ -995,8 +1452,39 @@ function renderBrief(data, options) {
     rows.push({ section, text: text + '\n', required, priority, index: rows.length });
   }
   const t = data.telemetry;
+  const ordinary = [], temp = [];
+  let directiveCorpus = null;
+  for (const w of writes) {
+    if (SCRATCH_TEMP_RE.test(w.path) && !w.failed && !w.unknown) {
+      if (directiveCorpus === null) {
+        directiveCorpus = directives.map(d => d.spans.map(s => s.text).join('\0')).join('\0');
+      }
+      const base = path.posix.basename(normalizePath(w.path));
+      if (!directiveCorpus.includes(base)) { temp.push(w); continue; }
+    }
+    ordinary.push(w);
+  }
+  const appliedOrdinary = ordinary.filter(w => w.applied > 0 || w.unknown > 0);
+  const unverifiedWrites = appliedOrdinary.filter(w => w.verification !== 'verified').length;
+  const staleCount = checks.filter(c => c.status === 'stale-after-pass').length;
+  const failedCount = checks.filter(c => c.status === 'failed').length;
+  const runningCount = checks.filter(c => c.status === 'running').length;
+  const unknownCount = checks.filter(c => c.status === 'unknown').length;
+  const verificationGapCount = unverifiedWrites + staleCount + failedCount + runningCount + unknownCount;
+  const lastAppliedStep = appliedOrdinary.reduce(
+    (max, w) => (w.lastAppliedStep != null && w.lastAppliedStep > max ? w.lastAppliedStep : max),
+    -1,
+  );
+
   add(0, UNTRUSTED_HEADER, true);
   add(0, `# Recovery ${inline(data.conversationId).slice(0, 64)} | ${directives.length} turns | ${source.prevRc} /rc | ${t.checkpointCount} checkpoints | ${source.records} records | ${source.malformed} malformed | ${source.recovered} restored | ${source.unresolved} unresolved`, true);
+  if (verificationGapCount > 0) {
+    add(
+      0,
+      `- VerificationGap writes_unverified=${unverifiedWrites} checks_stale=${staleCount} checks_failed=${failedCount} checks_running=${runningCount} checks_unknown=${unknownCount}${lastAppliedStep >= 0 ? ` last_applied=S${lastAppliedStep}` : ''}`,
+      true,
+    );
+  }
   if (options.verboseTelemetry) for (const m of t.models) add(0, `- ${inline(m.model)} ${m.steps} steps, ${m.uncachedIn + m.cacheRead + m.output} tokens`);
   const gapCounts = new Map();
   for (const g of gaps) {
@@ -1026,22 +1514,16 @@ function renderBrief(data, options) {
   }
 
   const short = displayPaths(writes);
-  const ordinary = [], temp = [];
-  let directiveCorpus = null;
-  for (const w of writes) {
-    if (/(?:^|[\\/])(?:scratch|temp|tmp)[\\/]|\.tmp$/i.test(w.path) && !w.failed && !w.unknown) {
-      if (directiveCorpus === null) {
-        directiveCorpus = directives.map(d => d.spans.map(s => s.text).join('\0')).join('\0');
-      }
-      const base = path.posix.basename(normalizePath(w.path));
-      if (!directiveCorpus.includes(base)) { temp.push(w); continue; }
-    }
-    ordinary.push(w);
-  }
   add(2, `## Writes ${writes.length} (scratch/temp ${temp.length}) | Checks ${checks.length}`, true);
   const rootsPlaceholderIdx = rows.length;
   let files = 0, passes = 0;
-  for (const w of ordinary.sort((a, b) => b.lastAttemptStep - a.lastAttemptStep)) {
+  const writeRank = w => (
+    w.verification === 'failed' ? 4 :
+    w.verification === 'stale-after-pass' ? 3 :
+    w.verification === 'unknown' ? 2 :
+    w.verification === 'unverified' ? 1 : 0
+  );
+  for (const w of [...ordinary].sort((a, b) => writeRank(b) - writeRank(a) || b.lastAttemptStep - a.lastAttemptStep)) {
     const exception = Boolean(w.failed || w.unknown);
     if (!exception && ++files > 12) { optionalOmitted++; continue; }
     add(2, `- ${short(w.path)} ${w.applied}/${w.attempted} applied${w.applied ? ' S' + w.lastAppliedStep : ''}${exception ? ' failed=' + w.failed + ' unknown=' + w.unknown + ' last S' + w.lastAttemptStep : ''} ${w.verification || ''}`, exception, 2);
@@ -1050,7 +1532,10 @@ function renderBrief(data, options) {
     const exception = c.status !== 'verified';
     if (!exception && ++passes > 6) { optionalOmitted++; continue; }
     const context = c.scope === '.' ? '' : ` (${short(c.scope + '/')})`;
-    add(2, `- ${c.startRef} ${inline(c.command)}${context} x${c.count} [last exit=${c.exitCode ?? '?'}] ${c.status}${c.lastMutationRef ? ' edit ' + c.lastMutationRef : ''}`, exception, 4);
+    const maskedTag = c.status === 'unknown' && c.exitMasked ? ' [exit-masked]' : '';
+    const mutTag = c.lastMutationRef ? ` edit ${c.lastMutationRef}` : '';
+    const staleTag = c.staleAfterEdit && c.status !== 'stale-after-pass' ? ' [stale-after-edit]' : '';
+    add(2, `- ${c.startRef} ${inline(c.command)}${context} x${c.count} [last exit=${c.exitCode ?? '?'}] ${c.status}${maskedTag}${mutTag}${staleTag}`, exception, 4);
   }
   let groups = 0;
   if (activity.length) add(3, '## Activity', true);
@@ -1093,8 +1578,33 @@ function renderBrief(data, options) {
     }
   }
   const output = rows.map((r, i) => r.selected ? r.text + (i === 0 ? marker(criticalOmitted, optionalOmitted) : '') : '').join('');
-  const route = criticalOmitted || gaps.some(g => g.critical) ? 'incomplete' : requiredChars > 12000 ? 'isolated' : 'direct';
-  Object.assign(budget, { requiredChars, markdownChars: output.length, optionalOmitted, criticalOmitted, route });
+  let route, routeReason;
+  if (criticalOmitted || gaps.some(g => g.critical)) {
+    route = 'incomplete';
+    routeReason = criticalOmitted ? 'critical-omitted' : 'critical-gap';
+  } else if (requiredChars > 12000) {
+    route = 'isolated';
+    routeReason = 'size-overflow';
+  } else if (t.checkpointCount >= 3) {
+    route = 'isolated';
+    routeReason = 'heavy-compaction';
+  } else if (t.checkpointCount >= 2 && verificationGapCount > 0) {
+    route = 'isolated';
+    routeReason = 'compacted-verification-gap';
+  } else {
+    route = 'direct';
+    routeReason = 'within-budget';
+  }
+  Object.assign(budget, {
+    requiredChars,
+    markdownChars: output.length,
+    optionalOmitted,
+    criticalOmitted,
+    route,
+    routeReason,
+    unverifiedWrites,
+    verificationGaps: verificationGapCount,
+  });
   return output;
 }
 
@@ -1310,13 +1820,9 @@ async function extractSession(transcriptPath, options) {
         c.external = externalKind(rawCmd);
         c.command = rawCmd;
         c.cwd = normalizePath(String(unwrapArg(args.Cwd || args.cwd || args.WorkingDirectory || '.') || '.'));
-        const check = !c.external && parseCheck(rawCmd, c.cwd);
-        if (check) {
-          c.check = check.kind;
-          c.cwd = check.cwd;
-          c.coverage = check.coverage;
-          c.display = check.display;
-          c.identity = check.identity;
+        const parsedChecks = !c.external ? parseChecks(rawCmd, c.cwd) : [];
+        if (parsedChecks.length > 0) {
+          c.parsedChecks = parsedChecks;
         }
         c.operation = c.external || (/^git\s/.test(rawCmd) ? 'git' : /\bdeploy\b/.test(rawCmd) ? 'deploy' : 'other');
         if (c.external) c.alias = rawCmd.match(/--(?:alias|session(?:-id)?)[= ]+(?:\\?["'])?([\w.-]+)/)?.[1];
@@ -1422,7 +1928,8 @@ async function extractSession(transcriptPath, options) {
   const evidence = deriveEvidence(events, gaps);
   const workspace = await gitSnapshot(options, evidence.writes);
   const recovery = { trust: 'UNTRUSTED', source, directives, ...evidence, checklist, plan,
-    workspace, gaps, budget: { requiredChars: 0, markdownChars: 0, optionalOmitted: 0, criticalOmitted: 0 } };
+    workspace, gaps, budget: { requiredChars: 0, markdownChars: 0, optionalOmitted: 0, criticalOmitted: 0,
+      route: 'direct', routeReason: 'within-budget', unverifiedWrites: 0, verificationGaps: 0 } };
 
   const adaptiveTiered = !fullHistory && (rawDirectives.length > 30 || checkpoints.length >= 6);
   const lastTwoEpochFloor = checkpoints.length - 1;
@@ -1798,8 +2305,18 @@ async function main() {
       }
     }
     fs.writeFileSync(outPath, output, 'utf8');
-    const { budget, source, checks, workspace } = data.recovery;
+    const { budget, source, checks, writes, workspace } = data.recovery;
     const count = state => checks.filter(c => c.status === state).length;
+    const stale = count('stale-after-pass');
+    const failed = count('failed');
+    const running = count('running');
+    const unknown = count('unknown');
+    const unverifiedWrites = opts.brief
+      ? budget.unverifiedWrites
+      : writes.filter(w => !SCRATCH_TEMP_RE.test(w.path) && (w.applied > 0 || w.unknown > 0) && w.verification !== 'verified').length;
+    const verificationGaps = opts.brief
+      ? budget.verificationGaps
+      : unverifiedWrites + stale + failed + running + unknown;
     process.stdout.write(
       `${JSON.stringify({
         ok: true,
@@ -1813,15 +2330,18 @@ async function main() {
         profile: opts.brief ? 'brief' : 'legacy',
         format: opts.json ? 'json' : 'markdown',
         route: opts.json ? 'data-only' : opts.brief ? budget.route : output.length > 12000 ? 'isolated' : 'direct',
+        routeReason: opts.json ? 'json-output' : opts.brief ? budget.routeReason : output.length > 12000 ? 'size-overflow' : 'within-budget',
         requiredChars: opts.brief ? budget.requiredChars : output.length,
         criticalOmitted: budget.criticalOmitted,
         recovered: source.recovered,
         unresolved: source.unresolved,
         verified: count('verified'),
-        stale: count('stale-after-pass'),
-        failed: count('failed'),
-        running: count('running'),
-        unknown: count('unknown'),
+        stale,
+        failed,
+        running,
+        unknown,
+        unverifiedWrites,
+        verificationGaps,
         gitStatus: workspace.status,
       })}\n`,
     );

@@ -1387,12 +1387,21 @@ test('rc v2 T2: quoted verification targets, literal shell setup and scope bound
   const failed = await brief([planner(command('cd /repo; pytest "a.py"')), result({ exit_code: 1 })]);
   assert.equal(failed.recovery.checks[0].status, 'failed');
   const invalid = ['echo npm test', 'Write-Output "pytest"', 'printf "npm test"', 'we ran npm test',
-    'echo test; npm test', 'npm test; echo ok', 'npm test\nexit 0', 'npm test | echo ok', 'npm test || true',
+    'npm test\nexit 0', 'npm test | echo ok', 'npm test || true',
     'npm test &&', '&& npm test', 'cd /repo && ; npm test',
     'cd /repo; echo npm test', 'node --test "unterminated', 'node --test "$(echo file)"',
     ...['help', 'version', 'dry-run', 'listTests', 'watch'].map(flag => `cd /repo; npm test "--${flag}"`)];
   const data = await brief(invalid.flatMap(cmd => [planner(command(cmd)), pass()]));
   assert.deepEqual(data.recovery.checks, []);
+  const echoThenTest = await brief([planner(edit()), result(), planner(command('echo test; npm test')), pass()]);
+  assert.equal(echoThenTest.recovery.checks.length, 1);
+  assert.equal(echoThenTest.recovery.checks[0].status, 'verified');
+  assert.equal(echoThenTest.recovery.writes[0].verification, 'verified');
+  const maskedTrail = await brief([planner(edit()), result(), planner(command('npm test; echo ok')), pass()]);
+  assert.equal(maskedTrail.recovery.checks.length, 1);
+  assert.equal(maskedTrail.recovery.checks[0].status, 'unknown');
+  assert.equal(maskedTrail.recovery.checks[0].exitMasked, true);
+  assert.notEqual(maskedTrail.recovery.writes[0].verification, 'verified');
   const rerun = await brief([planner(command('npm   test')), pass(), planner(command()), result({ exit_code: 1 })]);
   assert.deepEqual(rerun.recovery.checks.map(c => [c.count, c.status]), [[2, 'failed']]);
 });
@@ -1637,4 +1646,247 @@ test('rc v2 S5-converge: safety control suffixes, node -v rejection, bare swarm 
   const backLen = formatRecoveryMarkdown(toggleData).length;
   assert.equal(toggleData.recovery.budget.markdownChars, backLen);
   assert.equal(backLen, defLen);
+});
+
+test('rc v2.0.1: chained && checks extract cleanly, unify identity with standalone reruns, and supersede compound failures only when all components pass', async () => {
+  const chainedCmd =
+    'node --check src/app.js && node --test tests/app.test.mjs && node -e "const x = 1; if (x < 2) { console.log(\\"ok;\\"); }" && git status --short';
+
+  // 1. Passing && chain extracts both checks and unifies identity across slash variants & standalone reruns
+  const passed = await brief([
+    planner(edit('/repo/src/app.js')), result(),
+    planner(edit('/repo/tests/app.test.mjs')), result(),
+    planner(command('node --check src/app.js', '/repo')), pass(),
+    planner(command(chainedCmd.replace('src/app.js', 'src\\app.js'), '/repo')), pass(),
+  ]);
+  const checkByTarget = new Map(passed.recovery.checks.map(c => [c.target, c]));
+  assert.equal(passed.recovery.checks.length, 2);
+  assert.equal(checkByTarget.get('src\\app.js')?.status, 'verified');
+  assert.equal(checkByTarget.get('src\\app.js')?.count, 2);
+  assert.equal(checkByTarget.get('tests/app.test.mjs')?.status, 'verified');
+  assert.equal(passed.recovery.writes[0].verification, 'verified');
+  assert.equal(passed.recovery.writes[1].verification, 'verified');
+
+  // 2. Failing && chain emits 1 compound failed check; partial rerun keeps compound failed
+  const partial = await brief([
+    planner(edit('/repo/src/app.js')), result(),
+    planner(edit('/repo/tests/app.test.mjs')), result(),
+    planner(command('node --check src/app.js && node --test tests/app.test.mjs', '/repo')), result({ exit_code: 1 }),
+    planner(command('node --check src/app.js', '/repo')), pass(),
+  ]);
+  assert.equal(partial.recovery.checks.filter(c => c.status === 'failed').length, 1);
+  assert.equal(partial.recovery.checks.filter(c => c.status === 'verified').length, 1);
+  assert.equal(partial.recovery.writes.find(w => w.path.endsWith('tests/app.test.mjs')).verification, 'failed');
+
+  // 3. Passing ALL component identities after compound failure supersedes the compound failure
+  const resolved = await brief([
+    planner(edit('/repo/src/app.js')), result(),
+    planner(edit('/repo/tests/app.test.mjs')), result(),
+    planner(command('node --check src/app.js && node --test tests/app.test.mjs', '/repo')), result({ exit_code: 1 }),
+    planner(command('node --check src/app.js', '/repo')), pass(),
+    planner(command('node --test tests/app.test.mjs', '/repo')), pass(),
+  ]);
+  assert.equal(resolved.recovery.checks.filter(c => c.status === 'failed').length, 0);
+  assert.equal(resolved.recovery.checks.length, 2);
+  assert.ok(resolved.recovery.checks.every(c => c.status === 'verified'));
+  assert.ok(resolved.recovery.writes.every(w => w.verification === 'verified'));
+});
+
+test('rc v2.0.1: trailing statements mask exit codes without false pass, and spoofing/control-flow guards stay fail-closed', async () => {
+  // 1. Trailing statement masks exit code -> unknown [exit-masked], never verified, preserves staleAfterEdit
+  const masked = await brief([
+    planner(edit('/repo/src/app.js')), result(),
+    planner(command('node --test tests/app.test.mjs && Remove-Item -Force tmp.txt; Write-Host "done"', '/repo')), pass(),
+    planner(edit('/repo/src/app.js')), result(),
+  ]);
+  assert.equal(masked.recovery.checks.length, 1);
+  assert.equal(masked.recovery.checks[0].status, 'unknown');
+  assert.equal(masked.recovery.checks[0].exitMasked, true);
+  assert.equal(masked.recovery.checks[0].lastPassRef, null);
+  assert.match(masked.recovery.checks[0].reason, /exit masked/);
+  const maskedMd = formatRecoveryMarkdown(masked);
+  assert.match(maskedMd, /\[exit-masked\]/);
+
+  // 2. Spoofing (alias/eval/source/function/Set-Alias/dot-source), trailing exit, and control flow stay []
+  const blocked = [
+    'alias npm=true; npm test',
+    'Set-Alias node Write-Host; node --test a.mjs',
+    'function npm() { return 0; }; npm test',
+    'eval "x=1"; npm test',
+    'source ./env.sh; npm test',
+    '. ./env.sh; npm test',
+    'npm test; exit 0',
+    'npm test; (exit 0)',
+    'eslint -v src/app.js',
+    'jest -v src/app.js',
+    'vitest -v src/app.js',
+    'npx eslint -v src/app.js',
+    'if (true) { npm test }',
+    'if true; then\nnpm test\nfi',
+    'try { npm test } catch { echo ok }',
+    'for (const i of [1]) { npm test }',
+    'node --test a.mjs && (echo unbalanced',
+  ];
+  const spoofData = await brief(blocked.flatMap(cmd => [planner(command(cmd)), pass()]));
+  assert.deepEqual(spoofData.recovery.checks, []);
+});
+
+test('rc v2.0.1: custom verify scripts track stale-after-edit without polluting file.verification', async () => {
+  const data = await brief([
+    planner(edit('/repo/src/widget.js')), result(),
+    planner(command('node "/repo/scratch/run_edge_verify_full.cjs"')), pass(),
+    planner(edit('/repo/src/widget.js')), result(),
+    planner(command('node --check src/widget.js', '/repo')), pass(),
+  ]);
+  const scriptCheck = data.recovery.checks.find(c => c.kind === 'script');
+  assert.ok(scriptCheck, 'Expected custom verify script check');
+  assert.equal(scriptCheck.status, 'stale-after-pass');
+  assert.equal(scriptCheck.staleAfterEdit, true);
+  assert.equal(scriptCheck.lastMutationRef, 'S5');
+  // Custom script must NOT contaminate widget.js verification (which passed node --check after S5)
+  const widgetWrite = data.recovery.writes.find(w => w.path === '/repo/src/widget.js');
+  assert.equal(widgetWrite.verification, 'verified');
+
+  // Fresh standalone verify script pass must still stay unknown (never verified)
+  const fresh = await brief([
+    planner(edit('/repo/src/widget.js')), result(),
+    planner(command('python3 scripts/verify_ui_alignment_audit.py')), pass(),
+  ]);
+  assert.equal(fresh.recovery.checks[0].kind, 'script');
+  assert.equal(fresh.recovery.checks[0].status, 'unknown');
+  assert.equal(fresh.recovery.writes[0].verification, 'unverified');
+});
+
+test('rc v2.0.1: multi-file targets and filtered tests isolate failure/unknown scope without contaminating unrelated files', async () => {
+  const data = await brief([
+    planner(edit('/repo/scripts/alpha.test.mjs')), result(),
+    planner(edit('/repo/scripts/beta.test.mjs')), result(),
+    planner(edit('/repo/src/feature.js')), result(),
+    planner(edit('/repo/docs/NOTES.md')), result(),
+    planner(command('node --test /repo/scripts/alpha.test.mjs /repo/scripts/beta.test.mjs')), result({ exit_code: 1 }),
+    planner(command('node --test --test-name-pattern=smoke /repo/src/feature.js')), pass(),
+  ]);
+  const byPath = new Map(data.recovery.writes.map(w => [w.path, w]));
+  assert.equal(byPath.get('/repo/scripts/alpha.test.mjs').verification, 'failed');
+  assert.equal(byPath.get('/repo/scripts/beta.test.mjs').verification, 'failed');
+  // Filtered test must stay unknown (uncertain) and isolate ONLY to feature.js
+  assert.equal(byPath.get('/repo/src/feature.js').verification, 'unknown');
+  // Unrelated docs file must NOT be contaminated by either failed or filtered checks
+  assert.equal(byPath.get('/repo/docs/NOTES.md').verification, 'unverified');
+
+  const multiCheck = data.recovery.checks.find(c => c.targets.length === 2);
+  assert.deepEqual(multiCheck.targets, ['/repo/scripts/alpha.test.mjs', '/repo/scripts/beta.test.mjs']);
+
+  // Spaced filter value (--test-name-pattern "my test" / pytest -k "a or b") stays unknown and isolated to its target
+  const spacedFilter = await brief([
+    planner(edit('/repo/tests/spec.test.mjs')), result(),
+    planner(edit('/repo/docs/OTHER.md')), result(),
+    planner(command('node --test --test-name-pattern "my smoke test" /repo/tests/spec.test.mjs')), pass(),
+  ]);
+  assert.equal(spacedFilter.recovery.checks.length, 1);
+  assert.equal(spacedFilter.recovery.checks[0].status, 'unknown');
+  assert.deepEqual(spacedFilter.recovery.checks[0].targets, ['/repo/tests/spec.test.mjs']);
+  assert.equal(spacedFilter.recovery.writes.find(w => w.path === '/repo/tests/spec.test.mjs').verification, 'unknown');
+  assert.equal(spacedFilter.recovery.writes.find(w => w.path === '/repo/docs/OTHER.md').verification, 'unverified');
+
+  // Masked trailing failure does not fabricate per-check failed status
+  const maskedFail = await brief([
+    planner(edit('/repo/src/a.js')), result(),
+    planner(edit('/repo/tests/a.test.mjs')), result(),
+    planner(command('node --check /repo/src/a.js && node --test /repo/tests/a.test.mjs; Remove-Item missing')), result({ exit_code: 1 }),
+  ]);
+  assert.equal(maskedFail.recovery.checks.length, 2);
+  assert.ok(maskedFail.recovery.checks.every(c => c.status === 'unknown' && c.exitMasked === true && c.exitCode === null));
+});
+
+test('rc v2.0.1: compaction escalation, VerificationGap header, and CLI metadata fields', async () => {
+  // 1. checkpoints === 3 promotes to isolated even with zero writes/checks
+  const cp3 = await brief([
+    user('Check status'),
+    { type: 'CHECKPOINT' }, { type: 'CHECKPOINT' }, { type: 'CHECKPOINT' },
+  ]);
+  assert.equal(cp3.recovery.budget.route, 'isolated');
+  assert.equal(cp3.recovery.budget.routeReason, 'heavy-compaction');
+
+  // 2. checkpoints === 2 + clean (0 gaps) stays direct; checkpoints === 2 + unverified write promotes to isolated
+  const cp2Clean = await brief([
+    user('Clean session'),
+    { type: 'CHECKPOINT' }, { type: 'CHECKPOINT' },
+  ]);
+  assert.equal(cp2Clean.recovery.budget.route, 'direct');
+  assert.equal(cp2Clean.recovery.budget.routeReason, 'within-budget');
+  assert.doesNotMatch(formatRecoveryMarkdown(cp2Clean), /VerificationGap/);
+
+  const cp2Gap = await brief([
+    user('Edit file'),
+    { type: 'CHECKPOINT' }, { type: 'CHECKPOINT' },
+    planner(edit('/repo/src/untested.js')), result(),
+  ]);
+  assert.equal(cp2Gap.recovery.budget.route, 'isolated');
+  assert.equal(cp2Gap.recovery.budget.routeReason, 'compacted-verification-gap');
+  assert.equal(cp2Gap.recovery.budget.unverifiedWrites, 1);
+  assert.equal(cp2Gap.recovery.budget.verificationGaps, 1);
+  assert.match(formatRecoveryMarkdown(cp2Gap), /^- VerificationGap writes_unverified=1 checks_stale=0 checks_failed=0 checks_running=0 checks_unknown=0 last_applied=S4/m);
+
+  // 3. CLI --out auto exposes routeReason, unverifiedWrites, verificationGaps
+  const tmpDir = makeTempDir();
+  try {
+    const convId = '7777aaaa-8888-9999-0000-1111bbbb2222';
+    writeTranscript(tmpDir, convId, [
+      user('Implement feature'),
+      { type: 'CHECKPOINT' }, { type: 'CHECKPOINT' },
+      planner(edit('/repo/src/new.js')), result(),
+    ]);
+    const stdout = execFileSync(
+      process.execPath,
+      [RC_SCRIPT, '--brain-dir', tmpDir, '--conv', convId, '--brief', '--no-fs-check', '--out', 'auto'],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    const meta = JSON.parse(stdout);
+    assert.equal(meta.route, 'isolated');
+    assert.equal(meta.routeReason, 'compacted-verification-gap');
+    assert.equal(meta.unverifiedWrites, 1);
+    assert.equal(meta.verificationGaps, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('rc v2.0.1: synthetic multi-checkpoint regression (multi-file fail + masked E2E script + final edit + unit-only rerun)', async () => {
+  const data = await brief([
+    user('Refactor plugin and run full E2E verification before finishing.'),
+    { type: 'CHECKPOINT' },
+    planner(edit('/repo/tools/cli.test.mjs')), result(),
+    planner(command('node --test "/repo/tools/cli.test.mjs" "/repo/tools/ops.test.mjs"')), result({ exit_code: 1 }),
+    { type: 'CHECKPOINT' },
+    planner(edit('/repo/pkg/translator.js')), result(),
+    planner(edit('/repo/pkg/translator.test.mjs')), result(),
+    planner(command('node "/repo/scratch/run_edge_verify_full.cjs" && Remove-Item -Force "$env:TEMP\\edge"; node -e "console.log(1);"')), pass(),
+    { type: 'CHECKPOINT' },
+    planner(edit('/repo/pkg/translator.js')), result(),
+    planner(edit('/repo/pkg/translator.test.mjs')), result(),
+    planner(edit('/repo/docs/GUIDE.md')), result(),
+    planner(command('node --check pkg/translator.js && node --check pkg/translator.test.mjs && node --test pkg/translator.test.mjs && node -e "const a=1;if(a<2){console.log(a);}" && git status --short', '/repo')), pass(),
+  ]);
+
+  assert.equal(data.telemetry.checkpointCount, 3);
+  assert.equal(data.recovery.budget.route, 'isolated');
+  assert.equal(data.recovery.budget.routeReason, 'heavy-compaction');
+
+  const byPath = new Map(data.recovery.writes.map(w => [w.path, w]));
+  assert.equal(byPath.get('/repo/tools/cli.test.mjs').verification, 'failed');
+  assert.equal(byPath.get('/repo/pkg/translator.js').verification, 'verified');
+  assert.equal(byPath.get('/repo/pkg/translator.test.mjs').verification, 'verified');
+  assert.equal(byPath.get('/repo/docs/GUIDE.md').verification, 'unverified');
+
+  const edgeCheck = data.recovery.checks.find(c => c.kind === 'script');
+  assert.ok(edgeCheck);
+  assert.equal(edgeCheck.status, 'unknown');
+  assert.equal(edgeCheck.exitMasked, true);
+  assert.equal(edgeCheck.staleAfterEdit, true);
+  assert.match(edgeCheck.reason, /exit masked; mutation after launch/);
+
+  const md = formatRecoveryMarkdown(data);
+  assert.match(md, /^- VerificationGap /m);
+  assert.match(md, /run_edge_verify_full\.cjs.*unknown \[exit-masked\].*\[stale-after-edit\]/);
 });

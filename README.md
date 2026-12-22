@@ -35,7 +35,7 @@
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - 읽기 전용 `/doctor` 환경 진단과 주석 보존형 JSONC 패처(`.agy-bak-*` 백업, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` 감시/검색 제외).
    - `/cleanup` 구형 유휴 세션 일괄 안전 아카이브(드라이런 기본, 삭제 API 호출 없음).
-   - **`/rc` 0-토큰 컨텍스트 복구(`v2.0.0`)**는 `--brief --no-fs-check --out auto`로 실행합니다. 일치하는 원문이 있으면 잘린 발화를 복원하고, 민감 정보를 가리고, 수정 후 재검증이 필요한 항목을 표시합니다. 12,000자 이하의 완전한 추출본은 직접 대조하고 초과 시 Neon High 이상으로 격리 검토합니다. `/rc opus`는 명시적으로 요청할 때만 사용하며 Git 조회는 기본적으로 꺼져 있습니다.
+   - **`/rc` 0-토큰 컨텍스트 복구(`v2.0.0`)**는 `--brief --no-fs-check --out auto`로 실행합니다. 일치하는 원문이 있으면 잘린 발화를 복원하고, 민감 정보를 가리며, 체이닝 검증·다중 파일 타깃 격리·수정 후 미재실행 검증 갭(`VerificationGap`)을 추적합니다. `12,000자` 이하이면서 압축 `3회` 미만(`2회` 압축 시 검증 갭 `0건`)인 완전한 추출본은 직접 대조하고, 초과·누적 압축·검증 갭 승격 시 `Neon High` 이상으로 격리 검토합니다. `/rc opus`는 명시적으로 요청할 때만 사용하며 Git 조회는 기본적으로 꺼져 있습니다.
    - `~1.2KB` 초경량 멈춤 방지 수칙(`rules/AGENTS.md`) 및 `/setup` 안내.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, 선택 / Labs)**
    - 캐시 보존형 2단 기억장: 상시 로드되는 `MEMORY.md`(`9,500자` / `18KB` 이하 유지, 초과 시 `SessionStart` 경고) + 온디맨드 `MEMORY_ARCHIVE.md`.

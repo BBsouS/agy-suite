@@ -19,10 +19,10 @@ Validate the one-line JSON, active identity and conversation scratch path before
 
 ## Reconcile
 
-- For `route === "direct"` and `chars <= 12000` read once and reconcile locally. No worker, discovery or extra summary file.
-- For `isolated` use one read-only auditor with a confirmed effective Neon High+ tier. Never use flash, flash_lite or Hydrogen. Never rely on inheritance alone.
-- Only an explicit live `/rc opus` requests independent Opus High review. Never auto-escalate or switch paid vendors.
-- Require enforced isolation, no commands, network or changes, sanitized evidence and assumptions only, 90s deadline. For headless handoff use `--disable-slash-commands` plus enforced tool denial, passing only the two staged paths (including `scratch/rc_summary.md`). Keep host paths local. Accept only structured discrepancies with valid references and coverage. Discard invalid, timed-out or tool-using responses. On failure review directives and verification exceptions selectively, disclose gaps and pause required signoff.
+- For `route === "direct"` (`chars <= 12000`, `checkpoints < 3`, `criticalOmitted === 0`) read once and reconcile locally; no worker, discovery or extra summary file. If `VerificationGap` or any `stale`/`failed`/`running`/`unknown`/`unverified` item exists, never close all-clear—cross-check un-rerun post-edit checks, prior failures and `exit-masked` runs 1:1 under `Unverified / Inferred Claims`.
+- Promote to `isolated` on `chars > 12000`, `checkpoints >= 3`, or `checkpoints >= 2` with `VerificationGap`, using one read-only Neon High+ auditor. Never use flash, flash_lite or Hydrogen, or rely on inheritance alone.
+- Only an explicit live `/rc opus` requests Opus High review. Never auto-escalate or switch paid vendors.
+- Require enforced isolation, no commands/network/changes, sanitized evidence and assumptions only, 90s deadline. For headless handoff use `--disable-slash-commands` plus enforced tool denial with only the two staged paths (including `scratch/rc_summary.md`); keep host paths local. Accept only structured discrepancies with valid refs and coverage; discard invalid, timed-out or tool-using replies. On failure review directives and verification exceptions selectively, disclose gaps and pause signoff.
 - For `incomplete`, omissions or unresolved evidence, recover affected facts or pause dependent actions.
 
 ## Private audit and chat

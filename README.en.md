@@ -35,7 +35,7 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - Read-only `/doctor` diagnostics + comment-preserving JSONC patcher (`.agy-bak-*` backups, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` watcher/search exclusions).
    - `/cleanup` safe bulk session archiver (`ConversationService` `archived: true`, dry-run default, never calls `DeleteConversation`).
-   - **`/rc` zero-token context recovery (`v2.0.0`)** uses `--brief --no-fs-check --out auto`. It restores matching truncated turns, masks secrets and flags stale or missing checks. Read eligible extracts up to 12,000 characters directly. Larger packets require isolated Neon High+ review. `/rc opus` is opt-in. Git inspection is off by default.
+   - **`/rc` zero-token context recovery (`v2.0.0`)** uses `--brief --no-fs-check --out auto`. It restores matching truncated turns, masks secrets, parses chained verification commands with multi-target scope isolation, and surfaces post-edit `VerificationGap` signals. Eligible extracts up to 12,000 characters with `< 3` compactions (and zero verification gaps at 2 compactions) reconcile directly; larger packets, heavy compaction (`>= 3`), or compacted verification gaps escalate to isolated Neon High+ review. `/rc opus` is opt-in. Git inspection is off by default.
    - Compact `~1.2KB` Anti-Stall rules (`rules/AGENTS.md`) and `/setup` helper.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, Opt-in / Labs)**
    - Cache-safe 2-tier memory: hot `MEMORY.md` (`<9,500 chars` / `18KB` budget with `SessionStart` warning) + on-demand `MEMORY_ARCHIVE.md`.
