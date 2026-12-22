@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolveBrainDirs, sanitizeChildEnv } from '../../hooks/constants.mjs';
+import { resolveBrainDirs, resolveDataDir, sanitizeChildEnv } from '../../hooks/constants.mjs';
 import {
   BRAIN_DIRS,
   SIDECAR_VIEWER_HEARTBEAT_PATH,
@@ -21,6 +21,14 @@ export const QUOTA_CACHE_TTL_MS = 120 * 1000;
 export const QUOTA_STALE_MAX_AGE_MS = 10 * 60 * 1000;
 export const QUOTA_FORCE_COOLDOWN_MS = 10 * 1000;
 export const QUOTA_WATCHDOG_MS = 30 * 1000;
+export const EXTERNAL_QUOTA_STALE_MS = 30 * 60 * 1000;
+export const EXTERNAL_QUOTA_CACHE_TTL_MS = 45 * 1000;
+export const MAX_EXTERNAL_QUOTA_FILE_BYTES = 256 * 1024;
+const CODEX_MAX_SCAN_DEPTH = 3;
+const CODEX_MAX_SCAN_FILES = 16;
+const CODEX_TAIL_BYTES = 512 * 1024;
+const MAX_EXTERNAL_QUOTA_GROUPS = 16;
+const MAX_EXTERNAL_CACHE_ENTRIES = 8;
 
 const MAX_CONTEXT_CACHE_ENTRIES = 64;
 const MAX_SINGLE_READ_BYTES = 2 * 1024 * 1024;
@@ -29,8 +37,14 @@ const MANUAL_COMPACT_RE = /(?:<USER_REQUEST>\s*|^)\/compact\b/i;
 
 const AGY_BIN_CANDIDATES = [
   process.env.AGY_CLI_PATH,
-  path.join(os.homedir(), '.gemini', 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy'),
-  process.platform === 'win32' ? 'agy.exe' : 'agy',
+  ...(process.platform === 'win32'
+    ? [
+        path.join(os.homedir(), '.gemini', 'bin', 'agy.exe'),
+        path.join(os.homedir(), '.gemini', 'bin', 'agy.cmd'),
+        'agy.exe',
+        'agy.cmd',
+      ]
+    : [path.join(os.homedir(), '.gemini', 'bin', 'agy'), 'agy']),
 ].filter(Boolean);
 
 export function getModelFamily(modelName) {
@@ -40,6 +54,7 @@ export function getModelFamily(modelName) {
   if (m.includes('claude')) return 'claude';
   if (
     m.includes('gemini') ||
+    m.includes('helium') ||
     m.includes('carbon') ||
     m.includes('neon') ||
     m.includes('hydrogen') ||
@@ -63,6 +78,7 @@ const seenDropsByConv = new Map();
 let quotaCache = null; // { ok, fetchedAt, groups, error }
 let quotaInFlight = null;
 let lastQuotaForceMs = 0;
+const codexQuotaCache = new Map(); // resolvedCodexHome -> { newestFile, mtimeMs, size, cachedAt, snapMs, result }
 
 function setBoundedMap(map, key, value, max = MAX_CONTEXT_CACHE_ENTRIES) {
   map.delete(key);
@@ -277,6 +293,7 @@ export function resetQuotaCache() {
   quotaCache = null;
   quotaInFlight = null;
   lastQuotaForceMs = 0;
+  codexQuotaCache.clear();
 }
 
 function findTranscriptFileForConv(convId, brainDirs = BRAIN_DIRS) {
@@ -727,6 +744,363 @@ export async function fetchQuotaSnapshot({
   return quotaInFlight;
 }
 
+function toResetEpochMs(rawReset) {
+  if (typeof rawReset === 'number' && Number.isFinite(rawReset) && rawReset > 0) {
+    return rawReset < 1e12 ? Math.round(rawReset * 1000) : Math.round(rawReset);
+  }
+  if (typeof rawReset === 'string' && rawReset.trim()) {
+    const parsed = Date.parse(rawReset);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function normalizeExternalBucket(raw, windowKey, nowMs) {
+  if (!raw || typeof raw !== 'object') return null;
+  let rem = null;
+  const rawUsed = raw.used_percent ?? raw.usedPercent;
+  const rawRem = raw.remaining_percent ?? raw.remainingPercent;
+  if (rawRem !== undefined && rawRem !== null && typeof rawRem !== 'boolean' && rawRem !== '') {
+    const num = Number(rawRem);
+    if (Number.isFinite(num)) rem = num;
+  } else if (rawUsed !== undefined && rawUsed !== null && typeof rawUsed !== 'boolean' && rawUsed !== '') {
+    const num = Number(rawUsed);
+    if (Number.isFinite(num)) rem = 100 - num;
+  }
+  const clampedRem = rem !== null ? Math.max(0, Math.min(100, rem)) : null;
+  const pct = clampedRem !== null ? Math.round(clampedRem) : null;
+  const remainingFraction = clampedRem !== null ? Number((clampedRem / 100).toFixed(4)) : null;
+
+  const resetAtMs = toResetEpochMs(raw.resets_at_ms ?? raw.resetsAtMs ?? raw.resets_at ?? raw.resetsAt);
+  const resetTime = resetAtMs !== null ? new Date(resetAtMs).toISOString() : '';
+  const resetPassed = resetAtMs !== null && resetAtMs <= nowMs;
+
+  if (pct === null && resetAtMs === null) return null;
+  const bucket = {
+    window: windowKey,
+    pct,
+    remainingFraction,
+    resetTime,
+    resetAtMs,
+    resetPassed,
+    description: '',
+  };
+  if (typeof raw.status === 'string' && raw.status.trim()) {
+    bucket.status = raw.status.trim().slice(0, 32);
+  }
+  return bucket;
+}
+
+function cloneCodexResultWithNow(baseResult, snapMs, nowMs) {
+  if (!baseResult?.available) return { ...baseResult };
+  const refreshBucket = (b) => {
+    if (!b) return null;
+    return {
+      ...b,
+      resetPassed: typeof b.resetAtMs === 'number' && Number.isFinite(b.resetAtMs) ? b.resetAtMs <= nowMs : false,
+    };
+  };
+  const stale =
+    typeof snapMs === 'number' && Number.isFinite(snapMs)
+      ? nowMs - snapMs > EXTERNAL_QUOTA_STALE_MS
+      : false;
+  return {
+    key: baseResult.key,
+    label: baseResult.label,
+    available: true,
+    snapshotAt: baseResult.snapshotAt,
+    stale,
+    fiveHour: refreshBucket(baseResult.fiveHour),
+    weekly: refreshBucket(baseResult.weekly),
+  };
+}
+
+function readRegularFileTailLines(filePath, maxTailBytes = CODEX_TAIL_BYTES) {
+  const stBefore = fs.lstatSync(filePath);
+  if (!stBefore.isFile()) return null;
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const stFd = fs.fstatSync(fd);
+    if (!stFd.isFile()) return null;
+    const size = stFd.size;
+    const start = Math.max(0, size - maxTailBytes);
+    const len = size - start;
+    if (len <= 0) return [];
+    const buf = Buffer.allocUnsafe(len);
+    const bytes = fs.readSync(fd, buf, 0, len, start);
+    const lines = buf.toString('utf8', 0, bytes).split('\n');
+    if (start > 0) lines.shift();
+    return lines;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readCodexLocalQuota({
+  nowMs = Date.now(),
+  codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+  force = false,
+  cacheTtlMs = EXTERNAL_QUOTA_CACHE_TTL_MS,
+} = {}) {
+  const empty = {
+    key: 'codex',
+    label: 'Codex',
+    available: false,
+    snapshotAt: null,
+    stale: false,
+    fiveHour: null,
+    weekly: null,
+  };
+
+  if (!codexHome) return empty;
+  const resolvedHome = path.resolve(String(codexHome));
+  const sessionsDir = path.join(resolvedHome, 'sessions');
+
+  const files = [];
+  const collectFiles = (dir, depth = 0) => {
+    let dirStat;
+    let entries;
+    try {
+      dirStat = fs.lstatSync(dir);
+      if (!dirStat.isDirectory()) return;
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory() && depth < CODEX_MAX_SCAN_DEPTH) {
+        collectFiles(fullPath, depth + 1);
+      } else if (entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
+        try {
+          const st = fs.lstatSync(fullPath);
+          if (st.isFile()) {
+            files.push({ file: fullPath, mtimeMs: st.mtimeMs, size: st.size });
+          }
+        } catch {
+          // Ignore rotated file race.
+        }
+      }
+    }
+  };
+  collectFiles(sessionsDir, 0);
+
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file));
+  const newest = files[0] || null;
+  const newestFile = newest ? newest.file : '';
+  const newestMtimeMs = newest ? newest.mtimeMs : 0;
+  const newestSize = newest ? newest.size : 0;
+
+  const cached = codexQuotaCache.get(resolvedHome);
+  if (
+    !force &&
+    cached &&
+    cached.newestFile === newestFile &&
+    cached.mtimeMs === newestMtimeMs &&
+    cached.size === newestSize &&
+    nowMs >= cached.cachedAt &&
+    nowMs - cached.cachedAt < cacheTtlMs
+  ) {
+    return cloneCodexResultWithNow(cached.result, cached.snapMs, nowMs);
+  }
+
+  const mapRateLimits = (rateLimits, snapMs) => {
+    if (!rateLimits || typeof rateLimits !== 'object') return null;
+    const entries = [
+      { slot: 'primary', raw: rateLimits.primary },
+      { slot: 'secondary', raw: rateLimits.secondary },
+    ];
+    let fiveHour = null;
+    let weekly = null;
+    for (const { slot, raw } of entries) {
+      if (!raw || typeof raw !== 'object') continue;
+      const mins = Number(raw.window_minutes ?? raw.windowDurationMins);
+      if (Number.isFinite(mins) && mins > 0) {
+        if (mins <= 360 && !fiveHour) {
+          fiveHour = normalizeExternalBucket(raw, '5h', nowMs);
+        } else if (mins >= 1440 && !weekly) {
+          weekly = normalizeExternalBucket(raw, 'weekly', nowMs);
+        } else if (!fiveHour && slot === 'primary') {
+          fiveHour = normalizeExternalBucket(raw, '5h', nowMs);
+        } else if (!weekly && slot === 'secondary') {
+          weekly = normalizeExternalBucket(raw, 'weekly', nowMs);
+        }
+      } else if (slot === 'primary' && !fiveHour) {
+        fiveHour = normalizeExternalBucket(raw, '5h', nowMs);
+      } else if (slot === 'secondary' && !weekly) {
+        weekly = normalizeExternalBucket(raw, 'weekly', nowMs);
+      }
+    }
+    if (!fiveHour && !weekly) return null;
+    const snapshotAt = Number.isFinite(snapMs) ? new Date(snapMs).toISOString() : null;
+    const stale = Number.isFinite(snapMs) ? nowMs - snapMs > EXTERNAL_QUOTA_STALE_MS : false;
+    return {
+      result: {
+        key: 'codex',
+        label: 'Codex',
+        available: true,
+        snapshotAt,
+        stale,
+        fiveHour,
+        weekly,
+      },
+      snapMs,
+    };
+  };
+
+  let best = null;
+  let latestMs = -Infinity;
+
+  for (const { file, mtimeMs } of files.slice(0, CODEX_MAX_SCAN_FILES)) {
+    if (mtimeMs <= latestMs) break;
+    let lines;
+    try {
+      lines = readRegularFileTailLines(file, CODEX_TAIL_BYTES);
+    } catch {
+      continue;
+    }
+    if (!lines) continue;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (!line || !line.includes('"token_count"')) continue;
+      try {
+        const ev = JSON.parse(line);
+        if (
+          ev?.type !== 'event_msg' ||
+          ev.payload?.type !== 'token_count' ||
+          typeof ev.timestamp !== 'string'
+        ) {
+          continue;
+        }
+        const ts = Date.parse(ev.timestamp);
+        if (!Number.isFinite(ts) || ts <= latestMs) continue;
+        const mapped = mapRateLimits(ev.payload.rate_limits, ts);
+        if (mapped) {
+          best = mapped;
+          latestMs = ts;
+        }
+      } catch {
+        // Ignore malformed or partial JSONL line.
+      }
+    }
+  }
+
+  const finalResult = best ? best.result : empty;
+  const finalSnapMs = best ? best.snapMs : null;
+  setBoundedMap(
+    codexQuotaCache,
+    resolvedHome,
+    {
+      newestFile,
+      mtimeMs: newestMtimeMs,
+      size: newestSize,
+      cachedAt: nowMs,
+      snapMs: finalSnapMs,
+      result: finalResult,
+    },
+    MAX_EXTERNAL_CACHE_ENTRIES,
+  );
+  return { ...finalResult };
+}
+
+function resolveExternalQuotaFilePath(overridePath) {
+  if (overridePath !== undefined) return String(overridePath || '').trim();
+  const fromEnv = String(process.env.AGY_EXTERNAL_QUOTA_FILE || '').trim();
+  if (fromEnv) return fromEnv;
+  return path.join(resolveDataDir(), 'external-quota.json');
+}
+
+function normalizeExternalQuotaGroup(raw, nowMs, fallbackSnapshotAt = null) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const fiveHour = normalizeExternalBucket(raw.five_hour ?? raw.fiveHour, '5h', nowMs);
+  const weekly = normalizeExternalBucket(raw.seven_day ?? raw.sevenDay ?? raw.weekly, 'weekly', nowMs);
+  if (!fiveHour && !weekly) return null;
+
+  const rawKey = String(raw.key || '').trim();
+  const sanitizedKey = rawKey.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 40) || 'external';
+  const rawLabel = String(raw.label || '').trim();
+  const label = (rawLabel || rawKey || 'External').slice(0, 48);
+
+  const rawSnap =
+    typeof raw.snapshot_at === 'string' && raw.snapshot_at.trim()
+      ? raw.snapshot_at.trim()
+      : typeof raw.snapshotAt === 'string' && raw.snapshotAt.trim()
+        ? raw.snapshotAt.trim()
+        : fallbackSnapshotAt;
+  const snapMs = rawSnap ? Date.parse(rawSnap) : NaN;
+  const stale = Number.isFinite(snapMs) ? nowMs - snapMs > EXTERNAL_QUOTA_STALE_MS : false;
+
+  return {
+    key: sanitizedKey,
+    label,
+    available: true,
+    snapshotAt: rawSnap || null,
+    stale,
+    fiveHour,
+    weekly,
+  };
+}
+
+export function readExternalQuotaFile({
+  nowMs = Date.now(),
+  quotaFile = undefined,
+} = {}) {
+  const filePath = resolveExternalQuotaFilePath(quotaFile);
+  if (!filePath) return [];
+
+  let parsed;
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile() || st.size > MAX_EXTERNAL_QUOTA_FILE_BYTES) return [];
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(filePath, flags);
+    try {
+      const stFd = fs.fstatSync(fd);
+      if (!stFd.isFile() || stFd.size > MAX_EXTERNAL_QUOTA_FILE_BYTES) return [];
+      const buf = Buffer.allocUnsafe(stFd.size);
+      const bytes = stFd.size > 0 ? fs.readSync(fd, buf, 0, stFd.size, 0) : 0;
+      parsed = JSON.parse(buf.toString('utf8', 0, bytes));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const topSnap =
+    typeof parsed.snapshot_at === 'string' && parsed.snapshot_at.trim()
+      ? parsed.snapshot_at.trim()
+      : typeof parsed.snapshotAt === 'string' && parsed.snapshotAt.trim()
+        ? parsed.snapshotAt.trim()
+        : null;
+
+  if (Array.isArray(parsed.groups)) {
+    const normalized = [];
+    for (const item of parsed.groups) {
+      const g = normalizeExternalQuotaGroup(item, nowMs, topSnap);
+      if (g) normalized.push(g);
+      if (normalized.length >= MAX_EXTERNAL_QUOTA_GROUPS) break;
+    }
+    return normalized;
+  }
+
+  const single = normalizeExternalQuotaGroup(parsed, nowMs, null);
+  return single ? [single] : [];
+}
+
+export function readExternalQuotaGroups({
+  nowMs = Date.now(),
+  codexHome,
+  quotaFile,
+  force = false,
+} = {}) {
+  const codex = readCodexLocalQuota({ nowMs, codexHome, force });
+  const custom = readExternalQuotaFile({ nowMs, quotaFile });
+  return [codex, ...custom];
+}
+
 const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 2000;
 let lastHeartbeatWriteMs = 0;
 
@@ -1008,7 +1382,9 @@ export async function startSidecar() {
     '/api/quota',
     async (data) => {
       const force = data.force === '1' || data.force === 'true';
-      return fetchQuotaSnapshot({ force });
+      const snapshot = await fetchQuotaSnapshot({ force });
+      const externalGroups = readExternalQuotaGroups({ force });
+      return { ...snapshot, externalGroups };
     },
     'GET',
   );

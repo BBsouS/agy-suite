@@ -91,6 +91,13 @@
       quotaStaleTip: '최근 조회 실패로 캐시 표시 중',
       quotaWeekly: '주간',
       quotaRefreshTip: '할당량 새로고침 (토큰 0 소모)',
+      extQuotaWin5h: '5시간',
+      extQuotaWinWeekly: '주간',
+      extQuotaRemaining: (label, win, pct) => `${label} ${win} 잔여 ${pct}%`,
+      extQuotaStale: '지연',
+      extQuotaStaleTip: '로컬 스냅샷이 30분 이상 갱신되지 않았습니다',
+      extQuotaSnapshotPrefix: '스냅샷: ',
+      extQuotaResetPassed: '리셋 시각 경과',
       statusLive: '실시간 연동 중',
       statusSleep: '절전 대기 (0바이트)',
       statusRetry: (m) => `연결 재시도 중 (${m})`,
@@ -182,6 +189,13 @@
       quotaStaleTip: 'Showing cached quota due to transient CLI error',
       quotaWeekly: 'Wk',
       quotaRefreshTip: 'Refresh quota (0 tokens)',
+      extQuotaWin5h: '5h',
+      extQuotaWinWeekly: 'weekly',
+      extQuotaRemaining: (label, win, pct) => `${label} ${win} remaining ${pct}%`,
+      extQuotaStale: 'Stale',
+      extQuotaStaleTip: 'Local snapshot is older than 30 min',
+      extQuotaSnapshotPrefix: 'Snapshot: ',
+      extQuotaResetPassed: 'Reset time passed',
       statusLive: 'Live connected',
       statusSleep: 'Idle sleep (0 bytes)',
       statusRetry: (m) => `Reconnecting (${m})`,
@@ -645,18 +659,10 @@
       }
     }
 
-    // 2. Quota meter
+    // 2. Quota meter (Row 1: primary Antigravity CLI quota, Row 2: optional external local quotas)
     const qBox = $('quotaItems');
     const q = st.quota;
     $('btnRefreshQuota').disabled = st.quotaInFlight;
-    if (!q) {
-      qBox.innerHTML = `<span class="quota-loading">${escapeHtml(dict.quotaLoading)}</span>`;
-      return;
-    }
-    if (!q.ok && (!Array.isArray(q.groups) || q.groups.length === 0)) {
-      qBox.innerHTML = `<span class="quota-loading" title="${escapeHtml(q.error || '')}">${escapeHtml(dict.quotaUnavailable)}</span>`;
-      return;
-    }
 
     const renderBucket = (prefixLabel, b) => {
       if (!b || b.pct === null || b.pct === undefined) return '';
@@ -666,19 +672,70 @@
       return `<span class="quota-pill ${cls}" title="${escapeHtml(tip)}">${escapeHtml(prefixLabel)} ${b.pct}%<span class="quota-mini-bar"><span class="quota-mini-fill" style="width:${b.pct}%"></span></span></span>`;
     };
 
-    const staleSuffix = q.stale
-      ? `<span class="quota-loading" title="${escapeHtml(q.staleError || dict.quotaStaleTip)}">${escapeHtml(dict.quotaStale)}</span>`
-      : '';
+    const renderExtBucket = (prefixLabel, b, groupLabel, winLabel) => {
+      if (!b || b.pct === null || b.pct === undefined) return '';
+      const cls = b.pct <= 20 ? 'q-low' : b.pct <= 45 ? 'q-warn' : 'q-good';
+      const resetTxt = formatResetTime(b.resetTime);
+      const mainLine = `${dict.extQuotaRemaining(groupLabel, winLabel, b.pct)}${b.status ? ` (${b.status})` : ''}`;
+      const tipParts = [mainLine];
+      if (resetTxt) tipParts.push(`${dict.resetPrefix}${resetTxt}`);
+      if (b.resetPassed) tipParts.push(dict.extQuotaResetPassed);
+      return `<span class="quota-pill ${cls}" title="${escapeHtml(tipParts.join('\n'))}">${escapeHtml(prefixLabel)} ${b.pct}%<span class="quota-mini-bar"><span class="quota-mini-fill" style="width:${b.pct}%"></span></span></span>`;
+    };
 
-    qBox.innerHTML =
-      q.groups
-        .map((g) => {
-          const gCls = g.key === 'gemini' ? 'g-gemini' : g.key === 'claude' ? 'g-claude' : '';
-          const h5 = renderBucket('5h', g.fiveHour);
-          const wk = renderBucket(dict.quotaWeekly, g.weekly);
-          return `<span class="quota-group"><span class="quota-gname ${gCls}">${escapeHtml(g.label)}</span>${h5}${wk}</span>`;
-        })
-        .join('') + staleSuffix;
+    if (!q) {
+      qBox.innerHTML = `<span class="quota-loading">${escapeHtml(dict.quotaLoading)}</span>`;
+    } else if (!q.ok && (!Array.isArray(q.groups) || q.groups.length === 0)) {
+      qBox.innerHTML = `<span class="quota-loading" title="${escapeHtml(q.error || '')}">${escapeHtml(dict.quotaUnavailable)}</span>`;
+    } else {
+      const staleSuffix = q.stale
+        ? `<span class="quota-loading" title="${escapeHtml(q.staleError || dict.quotaStaleTip)}">${escapeHtml(dict.quotaStale)}</span>`
+        : '';
+
+      qBox.innerHTML =
+        q.groups
+          .map((g) => {
+            const gCls = g.key === 'gemini' ? 'g-gemini' : g.key === 'claude' ? 'g-claude' : '';
+            const h5 = renderBucket('5h', g.fiveHour);
+            const wk = renderBucket(dict.quotaWeekly, g.weekly);
+            return `<span class="quota-group"><span class="quota-gname ${gCls}">${escapeHtml(g.label)}</span>${h5}${wk}</span>`;
+          })
+          .join('') + staleSuffix;
+    }
+
+    // Row 2 is decoupled from Row 1's ok state so local external quotas still render if CLI quota fails.
+    const extRow = $('quotaExtRow');
+    const extBox = $('quotaExtItems');
+    if (extRow && extBox) {
+      const extGroups = Array.isArray(q?.externalGroups)
+        ? q.externalGroups.filter((g) => g && g.available === true)
+        : [];
+      if (extGroups.length === 0) {
+        extRow.classList.add('hidden');
+        extBox.innerHTML = '';
+      } else {
+        extRow.classList.remove('hidden');
+        extBox.innerHTML = extGroups
+          .map((g) => {
+            const gLabel = g.label || g.key || 'EXT';
+            const gCls =
+              g.key === 'codex'
+                ? 'g-codex'
+                : g.key === 'claude-pro'
+                  ? 'g-claude'
+                  : 'g-ext';
+            const h5 = renderExtBucket('5h', g.fiveHour, gLabel, dict.extQuotaWin5h);
+            const wk = renderExtBucket(dict.quotaWeekly, g.weekly, gLabel, dict.extQuotaWinWeekly);
+            const snapTxt = g.snapshotAt ? formatResetTime(g.snapshotAt) : '';
+            const staleTag = g.stale
+              ? `<span class="quota-loading quota-ext-stale" title="${escapeHtml([dict.extQuotaStaleTip, snapTxt ? `${dict.extQuotaSnapshotPrefix}${snapTxt}` : ''].filter(Boolean).join('\n'))}">${escapeHtml(dict.extQuotaStale)}</span>`
+              : '';
+            const gTip = snapTxt ? `${dict.extQuotaSnapshotPrefix}${snapTxt}` : '';
+            return `<span class="quota-group"><span class="quota-gname ${gCls}"${gTip ? ` title="${escapeHtml(gTip)}"` : ''}>${escapeHtml(gLabel)}</span>${h5}${wk}${staleTag}</span>`;
+          })
+          .join('');
+      }
+    }
   }
 
   async function refreshContextMeter(convId, stepSigKey = '') {

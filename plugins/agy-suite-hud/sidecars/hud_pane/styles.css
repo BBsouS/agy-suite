@@ -19,6 +19,7 @@
   --hud-worker-accent: #a78bfa;
   --hud-good-accent: #10b981;
   --hud-claude-accent: #f59e0b;
+  --hud-codex-accent: #2dd4bf;
   --hud-font: var(--font-family, "Pretendard Variable", "Pretendard", "Google Sans", "Malgun Gothic", system-ui, sans-serif);
   --hud-mono: var(--editor-font-family, "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   --hud-hover: color-mix(in srgb, var(--hud-fg) 6%, transparent);
@@ -31,6 +32,7 @@
   --hud-worker-accent: #7c3aed;
   --hud-good-accent: #059669;
   --hud-claude-accent: #d97706;
+  --hud-codex-accent: #0d9488;
   --hud-success: #16a34a;
   --hud-warning: #ca8a04;
   --hud-error: #dc2626;
@@ -828,6 +830,11 @@ body[data-style="salon"] .step-card[data-role="worker"] .md-heading { color: var
   border-top: 1px dashed var(--hud-border);
 }
 
+.meter-row-quota-ext {
+  padding-top: 3px;
+  border-top: 1px dotted var(--hud-border);
+}
+
 .quota-items {
   display: flex;
   align-items: center;
@@ -852,6 +859,8 @@ body[data-style="salon"] .step-card[data-role="worker"] .md-heading { color: var
 
 .quota-gname.g-gemini { color: var(--hud-main-accent); }
 .quota-gname.g-claude { color: var(--hud-claude-accent); }
+.quota-gname.g-codex { color: var(--hud-codex-accent); }
+.quota-gname.g-ext { color: var(--hud-worker-accent); }
 
 .quota-pill {
   display: inline-flex;
@@ -904,6 +913,10 @@ body[data-style="salon"] .step-card[data-role="worker"] .md-heading { color: var
   color: var(--hud-faint);
   font-family: var(--hud-mono);
   font-size: 10.5px;
+}
+
+.quota-ext-stale {
+  color: var(--hud-warning);
 }
 
 .quota-refresh-btn {

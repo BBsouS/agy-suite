@@ -854,3 +854,194 @@ test('Swarm storm guard, non-blocking SessionStart, worker.pending coalescing, a
     sb.cleanup();
   }
 });
+
+test('MEMORY_PROJECTS.md: getTrackedItems default unchanged, tracks on file existence or opt-in, respects opt-out', () => {
+  const sb = makeSandbox('agy-sync-mp-track-');
+  try {
+    // 1. Default config (unset -> null) & absent file -> 100% unchanged default tracked list
+    const cfgDefault = loadConfig(sb.env);
+    assert.equal(cfgDefault.memoryProjectsEnabled, null);
+    assert.deepEqual(
+      getTrackedItems(sb.geminiDir, cfgDefault).map((i) => i.name),
+      ['MEMORY.md', 'MEMORY_ARCHIVE.md'],
+    );
+
+    // 2. Explicit memoryProjectsEnabled: true -> tracked even when file does not yet exist locally
+    fs.writeFileSync(
+      path.join(sb.dataDir, 'config.json'),
+      JSON.stringify({ mode: 'local', memoryProjectsEnabled: true }),
+      'utf8',
+    );
+    const cfgOptIn = loadConfig(sb.env);
+    assert.equal(cfgOptIn.memoryProjectsEnabled, true);
+    assert.deepEqual(
+      getTrackedItems(sb.geminiDir, cfgOptIn).map((i) => i.name),
+      ['MEMORY.md', 'MEMORY_ARCHIVE.md', 'MEMORY_PROJECTS.md'],
+    );
+
+    // 3. Auto-detect (unset -> null) when MEMORY_PROJECTS.md exists locally -> tracked
+    fs.writeFileSync(path.join(sb.dataDir, 'config.json'), JSON.stringify({ mode: 'local' }), 'utf8');
+    fs.writeFileSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md'), '# Project Deep Index\n- svc-a\n', 'utf8');
+    const cfgAuto = loadConfig(sb.env);
+    assert.equal(cfgAuto.memoryProjectsEnabled, null);
+    assert.deepEqual(
+      getTrackedItems(sb.geminiDir, cfgAuto).map((i) => i.name),
+      ['MEMORY.md', 'MEMORY_ARCHIVE.md', 'MEMORY_PROJECTS.md'],
+    );
+
+    // 4. Explicit memoryProjectsEnabled: false -> excluded even when file exists locally
+    fs.writeFileSync(
+      path.join(sb.dataDir, 'config.json'),
+      JSON.stringify({ mode: 'local', memoryProjectsEnabled: false }),
+      'utf8',
+    );
+    const cfgOptOut = loadConfig(sb.env);
+    assert.equal(cfgOptOut.memoryProjectsEnabled, false);
+    assert.deepEqual(
+      getTrackedItems(sb.geminiDir, cfgOptOut).map((i) => i.name),
+      ['MEMORY.md', 'MEMORY_ARCHIVE.md'],
+    );
+
+    // 5. Starter template recognized by isStarterOrEmpty and MEMORY-LOADER.md stays plain-prose for on-demand files
+    const mpStarter = fs.readFileSync(path.join(TEMPLATES_DIR, 'MEMORY_PROJECTS.md'), 'utf8');
+    assert.equal(isStarterOrEmpty('MEMORY_PROJECTS.md', mpStarter), true);
+    const loaderPath = path.resolve(__dirname, '../plugins/agy-suite-sync/rules/MEMORY-LOADER.md');
+    const loaderText = fs.readFileSync(loaderPath, 'utf8');
+    assert.match(loaderText, /MEMORY_PROJECTS\.md/);
+    assert.match(loaderText, /MEMORY_ARCHIVE\.md/);
+    assert.equal(/@\[MEMORY_PROJECTS\.md\]/.test(loaderText), false);
+    assert.equal(/@\[MEMORY_ARCHIVE\.md\]/.test(loaderText), false);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('MEMORY_PROJECTS.md: dynamic remote probe syncs cleanly, honors starter protection & resolve=remote, and respects opt-out', async () => {
+  const sb = makeSandbox('agy-sync-mp-remote-');
+  try {
+    const remoteProjects = '# Project Deep Index\n\n### api-core\n- Test: npm test\n';
+    const { bareDir, peerDir } = createRemoteBareWithSeed(sb.root, {
+      'MEMORY.md': '# Memory\n- shared\n',
+      'MEMORY_ARCHIVE.md': '# Archive\n',
+      'MEMORY_PROJECTS.md': remoteProjects,
+    });
+
+    // 1. Auto-detect mode (memoryProjectsEnabled unset) with no local MEMORY_PROJECTS.md:
+    //    syncMemoryFiles dynamically probes origin and pulls MEMORY_PROJECTS.md safely.
+    fs.writeFileSync(
+      path.join(sb.dataDir, 'config.json'),
+      JSON.stringify({ mode: 'git', remoteUrl: bareDir, branch: 'main' }),
+      'utf8',
+    );
+    assert.equal(fs.existsSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md')), false);
+
+    const pullRes = await syncMemoryFiles({ forcePull: true, env: sb.env });
+    assert.equal(pullRes.synced, true);
+    assert.equal(pullRes.status, 'ok');
+    assert.equal(pullRes.pulledFiles.includes('MEMORY_PROJECTS.md'), true);
+    assert.equal(fs.readFileSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md'), 'utf8'), remoteProjects);
+    assert.equal(fs.existsSync(path.join(sb.dataDir, 'bases', 'MEMORY_PROJECTS.md')), true);
+
+    // 2. Concurrent non-overlapping edits on MEMORY_PROJECTS.md -> clean 3-way merge & push
+    const localUpdated = `${remoteProjects}\n### worker-cli\n- Test: node --test\n`;
+    fs.writeFileSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md'), localUpdated, 'utf8');
+    peerUpdateAndPush(peerDir, {
+      'MEMORY_PROJECTS.md': '# Project Deep Index (v2)\n\n### api-core\n- Test: npm test\n',
+    });
+    const mergeRes = await syncMemoryFiles({ forcePull: true, env: sb.env });
+    assert.equal(mergeRes.synced, true);
+    assert.equal(mergeRes.pushed, true);
+    const mergedMp = fs.readFileSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md'), 'utf8');
+    assert.match(mergedMp, /Project Deep Index \(v2\)/);
+    assert.match(mergedMp, /worker-cli/);
+
+    // 3. resolveConflicts('remote') dynamically pulls remote MEMORY_PROJECTS.md when missing locally
+    fs.unlinkSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md'));
+    const resolveRes = await resolveConflicts('remote', { env: sb.env });
+    assert.equal(resolveRes.resolved, true);
+    assert.equal(resolveRes.files.includes('MEMORY_PROJECTS.md'), true);
+    assert.equal(fs.existsSync(path.join(sb.geminiDir, 'MEMORY_PROJECTS.md')), true);
+
+    // 4. Opt-out (memoryProjectsEnabled: false) blocks both syncMemoryFiles and resolveConflicts('remote')
+    const sbOptOut = makeSandbox('agy-sync-mp-optout-');
+    try {
+      fs.writeFileSync(
+        path.join(sbOptOut.dataDir, 'config.json'),
+        JSON.stringify({ mode: 'git', remoteUrl: bareDir, branch: 'main', memoryProjectsEnabled: false }),
+        'utf8',
+      );
+      const optOutSync = await syncMemoryFiles({ forcePull: true, env: sbOptOut.env });
+      assert.equal(optOutSync.synced, true);
+      assert.equal(fs.existsSync(path.join(sbOptOut.geminiDir, 'MEMORY.md')), true);
+      assert.equal(fs.existsSync(path.join(sbOptOut.geminiDir, 'MEMORY_PROJECTS.md')), false);
+
+      const optOutResolve = await resolveConflicts('remote', { env: sbOptOut.env });
+      assert.equal(optOutResolve.resolved, true);
+      assert.equal(optOutResolve.files.includes('MEMORY_PROJECTS.md'), false);
+      assert.equal(fs.existsSync(path.join(sbOptOut.geminiDir, 'MEMORY_PROJECTS.md')), false);
+    } finally {
+      sbOptOut.cleanup();
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('E2E: install.mjs --modules=sync --memory-projects creates MEMORY_PROJECTS.md and persists memoryProjectsEnabled: true', () => {
+  const installScript = path.resolve(__dirname, '../install.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sync-install-mp-'));
+  try {
+    // 1. With --memory-projects: creates starter MEMORY_PROJECTS.md and sets memoryProjectsEnabled: true
+    const g1 = path.join(root, 'with-flag', '.gemini');
+    const t1 = path.join(g1, 'config', 'plugins');
+    const d1 = path.join(g1, 'agy-suite');
+    const res1 = spawnSync(
+      process.execPath,
+      [
+        installScript,
+        '--modules=sync',
+        '--memory-projects',
+        '--gemini-dir',
+        g1,
+        '--target-root',
+        t1,
+        '--data-dir',
+        d1,
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(res1.status, 0, `install.mjs failed: ${res1.stderr}`);
+    const mpPath = path.join(g1, 'MEMORY_PROJECTS.md');
+    assert.equal(fs.existsSync(mpPath), true);
+    assert.match(fs.readFileSync(mpPath, 'utf8'), /Project Deep Index/);
+    const cfg1 = JSON.parse(fs.readFileSync(path.join(d1, 'sync', 'config.json'), 'utf8'));
+    assert.equal(cfg1.memoryProjectsEnabled, true);
+
+    // 2. Without --memory-projects: does NOT create MEMORY_PROJECTS.md and leaves memoryProjectsEnabled unset
+    const g2 = path.join(root, 'without-flag', '.gemini');
+    const t2 = path.join(g2, 'config', 'plugins');
+    const d2 = path.join(g2, 'agy-suite');
+    const res2 = spawnSync(
+      process.execPath,
+      [installScript, '--modules=sync', '--gemini-dir', g2, '--target-root', t2, '--data-dir', d2],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(res2.status, 0, `install.mjs failed: ${res2.stderr}`);
+    assert.equal(fs.existsSync(path.join(g2, 'MEMORY.md')), true);
+    assert.equal(fs.existsSync(path.join(g2, 'MEMORY_ARCHIVE.md')), true);
+    assert.equal(fs.existsSync(path.join(g2, 'MEMORY_PROJECTS.md')), false);
+    const cfg2 = JSON.parse(fs.readFileSync(path.join(d2, 'sync', 'config.json'), 'utf8'));
+    assert.equal('memoryProjectsEnabled' in cfg2, false);
+
+    // 3. --memory-projects without sync module fails with clear usage error
+    const res3 = spawnSync(
+      process.execPath,
+      [installScript, '--modules=core', '--memory-projects', '--gemini-dir', g2],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    assert.notEqual(res3.status, 0);
+    assert.match(res3.stderr, /require the "sync" module/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

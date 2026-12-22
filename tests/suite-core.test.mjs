@@ -1058,3 +1058,57 @@ test('archive-sessions enforces loopback ANTIGRAVITY_LS_ADDRESS, fails closed on
   assert.equal(truncRes.truncatedPages, true);
   assert.equal(pageCalls, 50);
 });
+
+test('doctor rule-byte-budget treats MEMORY_PROJECTS.md > 24KB as on-demand INFO/OK and recommends splitting oversized MEMORY.md', () => {
+  const tmp = makeTempDir('agy-doc-mem-projects-');
+  try {
+    const geminiDir = path.join(tmp, '.gemini');
+    fs.mkdirSync(geminiDir, { recursive: true });
+    // Case 1: MEMORY_PROJECTS.md alone exceeding 24KB -> INFO (never CRITICAL/WARN).
+    fs.writeFileSync(path.join(geminiDir, 'MEMORY_PROJECTS.md'), 'p'.repeat(30_000), 'utf8');
+
+    const onlyProjReport = runDiagnostics({
+      platform: 'linux',
+      env: { XDG_CONFIG_HOME: path.join(tmp, 'xdg') },
+      homeDir: tmp,
+      geminiDir,
+      spawnImpl: () => ({ status: 0, stdout: '/usr/bin/node\n/usr/bin/git\n' }),
+      readFileImpl: () => '524288\n',
+    });
+    const onlyProjBudget = onlyProjReport.checks.find((c) => c.id === 'rule-byte-budget');
+    assert.equal(onlyProjBudget.severity, 'INFO');
+    assert.match(onlyProjBudget.detail, /MEMORY_PROJECTS\.md:.*on-demand/);
+
+    // Case 2: Small MEMORY.md + MEMORY_PROJECTS.md > 24KB -> OK (never CRITICAL/WARN).
+    fs.writeFileSync(path.join(geminiDir, 'MEMORY.md'), '# Active\nConcise notes.\n', 'utf8');
+    const healthyReport = runDiagnostics({
+      platform: 'linux',
+      env: { XDG_CONFIG_HOME: path.join(tmp, 'xdg') },
+      homeDir: tmp,
+      geminiDir,
+      spawnImpl: () => ({ status: 0, stdout: '/usr/bin/node\n/usr/bin/git\n' }),
+      readFileImpl: () => '524288\n',
+    });
+    const healthyBudget = healthyReport.checks.find((c) => c.id === 'rule-byte-budget');
+    assert.equal(healthyBudget.severity, 'OK');
+    assert.match(healthyBudget.detail, /MEMORY\.md:.*\[OK\]/);
+    assert.match(healthyBudget.detail, /MEMORY_PROJECTS\.md:.*on-demand/);
+
+    // Case 3: Oversized MEMORY.md -> CRITICAL and recommends MEMORY_PROJECTS.md + MEMORY_ARCHIVE.md.
+    fs.writeFileSync(path.join(geminiDir, 'MEMORY.md'), 'm'.repeat(25_000), 'utf8');
+    const oversizedReport = runDiagnostics({
+      platform: 'linux',
+      env: { XDG_CONFIG_HOME: path.join(tmp, 'xdg') },
+      homeDir: tmp,
+      geminiDir,
+      spawnImpl: () => ({ status: 0, stdout: '/usr/bin/node\n/usr/bin/git\n' }),
+      readFileImpl: () => '524288\n',
+    });
+    const oversizedBudget = oversizedReport.checks.find((c) => c.id === 'rule-byte-budget');
+    assert.equal(oversizedBudget.severity, 'CRITICAL');
+    assert.match(oversizedBudget.recommendation, /MEMORY_PROJECTS\.md/);
+    assert.match(oversizedBudget.recommendation, /MEMORY_ARCHIVE\.md/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

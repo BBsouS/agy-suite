@@ -13,6 +13,7 @@ const TEMPLATES_DIR = path.join(PLUGIN_ROOT, 'templates');
 
 const WORK_NOTES_FILE = 'WORK_NOTES.md';
 const GEMINI_MD_FILE = 'GEMINI.md';
+const MEMORY_PROJECTS_FILE = 'MEMORY_PROJECTS.md';
 const WORK_NOTE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const WORK_NOTE_BLOCK_RE =
   /^<!--\s*worknote:start\s+id=(["']?)([^\s>"']+)\1[^>]*-->[\s\S]*?^<!--\s*worknote:end(?:\s+id=(["']?)([^\s>"']+)\3)?\s*-->/gm;
@@ -33,6 +34,7 @@ const FAILURE_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000, 600_000];
 const FALLBACK_STARTERS = Object.freeze({
   'MEMORY.md': `# Active Working Memory\n\nKeep this file concise (< 9,500 chars / 18 KB) to preserve KV prefix cache and avoid 24 KB rule truncation.\nMove completed details to MEMORY_ARCHIVE.md.\n`,
   'MEMORY_ARCHIVE.md': `# Memory Archive\n\nOn-demand historical notes (not always loaded into system rules).\n`,
+  'MEMORY_PROJECTS.md': `# Project Deep Index\n\nOn-demand per-project reference (architecture, key files, test commands, runbooks; not always loaded into system rules).\n`,
   'WORK_NOTES.md': `# Work Notes Inbox\n\n<!-- External bots or mobile tools append worknote:start / worknote:end blocks below. -->\n`,
 });
 
@@ -155,6 +157,14 @@ export function loadConfig(env = process.env, options = {}) {
         ? fileCfg.syncWorkNotes
         : false;
 
+  let memoryProjectsEnabled =
+    typeof fileCfg.memoryProjectsEnabled === 'boolean' ? fileCfg.memoryProjectsEnabled : null;
+  if (env.AGY_SUITE_SYNC_MEMORY_PROJECTS === '1' || env.AGY_SUITE_SYNC_MEMORY_PROJECTS === 'true') {
+    memoryProjectsEnabled = true;
+  } else if (env.AGY_SUITE_SYNC_MEMORY_PROJECTS === '0' || env.AGY_SUITE_SYNC_MEMORY_PROJECTS === 'false') {
+    memoryProjectsEnabled = false;
+  }
+
   const syncGeminiMd =
     env.AGY_SUITE_SYNC_GEMINI_MD === '1' || env.AGY_SUITE_SYNC_GEMINI_MD === 'true'
       ? true
@@ -176,6 +186,7 @@ export function loadConfig(env = process.env, options = {}) {
     branch: typeof fileCfg.branch === 'string' && fileCfg.branch.trim() ? fileCfg.branch.trim() : 'main',
     workNotesEnabled,
     syncWorkNotes: workNotesEnabled,
+    memoryProjectsEnabled,
     syncGeminiMd,
     allowCreateGeminiMd,
     pullCooldownMs:
@@ -413,6 +424,13 @@ export function getTrackedItems(geminiDir, cfg) {
     { name: 'MEMORY.md', localPath: path.join(geminiDir, 'MEMORY.md') },
     { name: 'MEMORY_ARCHIVE.md', localPath: path.join(geminiDir, 'MEMORY_ARCHIVE.md') },
   ];
+  const memoryProjectsPath = path.join(geminiDir, MEMORY_PROJECTS_FILE);
+  if (
+    cfg.memoryProjectsEnabled === true ||
+    (cfg.memoryProjectsEnabled !== false && fs.existsSync(memoryProjectsPath))
+  ) {
+    items.push({ name: MEMORY_PROJECTS_FILE, localPath: memoryProjectsPath });
+  }
   if (cfg.syncGeminiMd === true) {
     const geminiMdPath = path.join(geminiDir, GEMINI_MD_FILE);
     if (fs.existsSync(geminiMdPath) || cfg.allowCreateGeminiMd === true) {
@@ -1240,6 +1258,25 @@ export async function syncMemoryFiles({
             : { exists: false, content: '' };
         }
 
+        if (
+          remoteHead &&
+          cfg.memoryProjectsEnabled !== false &&
+          !trackedNames.includes(MEMORY_PROJECTS_FILE)
+        ) {
+          const probed = readGitBlob(paths.repoDir, remoteHead, MEMORY_PROJECTS_FILE, env);
+          if (probed.exists) {
+            const mpPath = path.join(paths.geminiDir, MEMORY_PROJECTS_FILE);
+            const mpExists = fs.existsSync(mpPath);
+            const mpContent = mpExists ? normLf(fs.readFileSync(mpPath, 'utf8')) : '';
+            trackedItems.push({ name: MEMORY_PROJECTS_FILE, localPath: mpPath });
+            trackedNames.push(MEMORY_PROJECTS_FILE);
+            startHashes[MEMORY_PROJECTS_FILE] = mpExists ? sha256Text(mpContent) : '';
+            localSnapshots[MEMORY_PROJECTS_FILE] = { exists: mpExists, content: mpContent };
+            persistedBases[MEMORY_PROJECTS_FILE] = readPersistedBase(paths.basesDir, MEMORY_PROJECTS_FILE);
+            remoteBlobs[MEMORY_PROJECTS_FILE] = probed;
+          }
+        }
+
         const resolvedByFile = {};
         const conflicts = [];
         const conflictHashes = {};
@@ -1516,10 +1553,22 @@ export async function resolveConflicts(strategy, { timeoutMs = 12_000, lockWaitM
         if (!remoteHead) {
           return { resolved: false, status: 'error', error: 'Remote branch has no commits to resolve from.' };
         }
+        const probedBlobs = {};
+        if (cfg.memoryProjectsEnabled !== false && !trackedNames.includes(MEMORY_PROJECTS_FILE)) {
+          const probed = readGitBlob(paths.repoDir, remoteHead, MEMORY_PROJECTS_FILE, env);
+          if (probed.exists) {
+            trackedItems.push({
+              name: MEMORY_PROJECTS_FILE,
+              localPath: path.join(paths.geminiDir, MEMORY_PROJECTS_FILE),
+            });
+            trackedNames.push(MEMORY_PROJECTS_FILE);
+            probedBlobs[MEMORY_PROJECTS_FILE] = probed;
+          }
+        }
         runGit(['checkout', '-B', cfg.branch, remoteHead], { cwd: paths.repoDir, timeout: 6000, env });
         runGit(['reset', '--hard', remoteHead], { cwd: paths.repoDir, timeout: 6000, env });
         for (const { name, localPath } of trackedItems) {
-          const remoteBlob = readGitBlob(paths.repoDir, remoteHead, name, env);
+          const remoteBlob = probedBlobs[name] || readGitBlob(paths.repoDir, remoteHead, name, env);
           if (remoteBlob.exists) {
             if (name === GEMINI_MD_FILE && !fs.existsSync(localPath) && cfg.allowCreateGeminiMd !== true) {
               continue;

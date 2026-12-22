@@ -297,6 +297,21 @@ test('all 3 sibling plugins have valid plugin.json, root hooks.json, and matchin
   }
 });
 
+test('package.json version matches all 3 plugin.json manifest versions', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.ok(pkg.version, 'package.json must declare a version');
+
+  for (const pluginName of EXPECTED_PLUGINS) {
+    const manifestPath = path.join(REPO_ROOT, 'plugins', pluginName, 'plugin.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.equal(
+      manifest.version,
+      pkg.version,
+      `plugins/${pluginName}/plugin.json version ("${manifest.version}") must match package.json version ("${pkg.version}")`,
+    );
+  }
+});
+
 test('all .mjs files use node:* or relative imports only (sidecar_sdk exclusively in sidecars/*/main.mjs)', () => {
   const mjsFiles = walkFiles(REPO_ROOT).filter((file) => file.endsWith('.mjs'));
   assert.ok(mjsFiles.length > 0, 'Expected at least one .mjs file in repository');

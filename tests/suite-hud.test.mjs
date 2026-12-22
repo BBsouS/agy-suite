@@ -27,12 +27,17 @@ import {
 } from '../plugins/agy-suite-hud/hooks/hook-entry.mjs';
 import { createControlRoomServer } from '../plugins/agy-suite-hud/hooks/server.mjs';
 import {
+  EXTERNAL_QUOTA_CACHE_TTL_MS,
+  MAX_EXTERNAL_QUOTA_FILE_BYTES,
   QUOTA_STALE_MAX_AGE_MS,
   fetchQuotaSnapshot,
   getModelFamily,
   isSameModelFamily,
   parseQuotaOutput,
+  readCodexLocalQuota,
   readContextMeter,
+  readExternalQuotaFile,
+  readExternalQuotaGroups,
   resetContextMeterCache,
   resetQuotaCache,
   slimPaneStatePayload,
@@ -216,9 +221,13 @@ describe('AGY SUITE HUD — Context Meter & Compaction Telemetry', () => {
 
   it('does NOT false-trigger a compaction drop on Gemini -> Claude model switch', () => {
     assert.equal(getModelFamily('gemini-3.8-pro'), 'gemini');
+    assert.equal(getModelFamily('gemini-helium-pro'), 'gemini');
+    assert.equal(getModelFamily('helium-flash'), 'gemini');
     assert.equal(getModelFamily('claude-opus-4-6'), 'claude');
     assert.equal(getModelFamily('gpt-oss-120b'), 'gpt-oss');
     assert.equal(isSameModelFamily('gemini-3.8-pro', 'claude-sonnet-4-6'), false);
+    assert.equal(isSameModelFamily('helium-pro', 'gemini-3.8-pro'), true);
+    assert.equal(isSameModelFamily('helium-pro', 'claude-sonnet-4-6'), false);
 
     const brainDir = makeTempDir();
     const convId = 'conv-model-switch-04';
@@ -655,6 +664,213 @@ describe('AGY SUITE HUD — Fail-Closed Quota Telemetry', () => {
       else process.env.GOOGLE_GENAI_USE_VERTEXAI = prevGenai;
     }
   });
+
+  it('parses Codex local rollout JSONL tail, enforces depth/symlink/directory guards, caches by newest file + TTL, and stays Hangul-free', () => {
+    const missingHome = makeTempDir('codex-empty-');
+    const missingRes = readCodexLocalQuota({ codexHome: missingHome });
+    assert.equal(missingRes.key, 'codex');
+    assert.equal(missingRes.label, 'Codex');
+    assert.equal(missingRes.available, false);
+    assert.equal(missingRes.fiveHour, null);
+    assert.equal(missingRes.weekly, null);
+
+    const codexHome = makeTempDir('codex-home-');
+    const nestedDir = path.join(codexHome, 'sessions', '2026', '12', '22');
+    const tooDeepDir = path.join(codexHome, 'sessions', '2026', '12', '22', 'extra');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    fs.mkdirSync(tooDeepDir, { recursive: true });
+
+    const baseMs = Date.parse('2026-12-22T12:00:00Z');
+    const oldFile = path.join(nestedDir, 'rollout-old.jsonl');
+    const newFile = path.join(nestedDir, 'rollout-new.jsonl');
+    const deepFile = path.join(tooDeepDir, 'rollout-deep.jsonl');
+    const fakeDir = path.join(nestedDir, 'rollout-fake-dir.jsonl');
+    fs.mkdirSync(fakeDir, { recursive: true });
+
+    const makeEvent = (tsIso, used5h, usedWk, reset5hSec, resetWkIso) =>
+      JSON.stringify({
+        timestamp: tsIso,
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            primary: { window_minutes: 300, used_percent: used5h, resets_at: reset5hSec },
+            secondary: { windowDurationMins: 10080, usedPercent: usedWk, resetsAt: resetWkIso },
+          },
+        },
+      }) + '\n';
+
+    const reset5hSec = Math.floor((baseMs + 2 * 3600 * 1000) / 1000);
+    const resetWkIso = new Date(baseMs + 5 * 86400 * 1000).toISOString();
+
+    // Older rollout at t-10m
+    fs.writeFileSync(oldFile, makeEvent(new Date(baseMs - 10 * 60_000).toISOString(), 60, 40, reset5hSec, resetWkIso), 'utf8');
+    fs.utimesSync(oldFile, new Date(baseMs - 10 * 60_000), new Date(baseMs - 10 * 60_000));
+
+    // Newer rollout file mtime (t-10s, e.g. flushed with non-token_count output) with token_count at t-1m
+    // and >512KB prefix filler so tail parsing is exercised
+    const filler = JSON.stringify({ type: 'event_msg', payload: { type: 'noop', pad: 'x'.repeat(2000) } }) + '\n';
+    const tailEvent = makeEvent(new Date(baseMs - 60_000).toISOString(), 22.4, 35, reset5hSec, resetWkIso);
+    const prefix = filler.repeat(280); // ~560KB
+    const staleOldEvent = makeEvent(new Date(baseMs - 30 * 60_000).toISOString(), 99, 99, reset5hSec, resetWkIso);
+    fs.writeFileSync(newFile, staleOldEvent + prefix + tailEvent, 'utf8');
+    fs.utimesSync(newFile, new Date(baseMs - 10_000), new Date(baseMs - 10_000));
+
+    // Too-deep rollout (depth 4 > max depth 3) must be ignored even though it has a newer timestamp.
+    fs.writeFileSync(deepFile, makeEvent(new Date(baseMs + 60_000).toISOString(), 1, 1, reset5hSec, resetWkIso), 'utf8');
+    fs.utimesSync(deepFile, new Date(baseMs + 60_000), new Date(baseMs + 60_000));
+
+    // Symlink rollout must be rejected if OS allows creating symlinks.
+    const symlinkTarget = path.join(codexHome, 'outside.jsonl');
+    fs.writeFileSync(symlinkTarget, makeEvent(new Date(baseMs + 120_000).toISOString(), 5, 5, reset5hSec, resetWkIso), 'utf8');
+    const symlinkPath = path.join(nestedDir, 'rollout-symlink.jsonl');
+    try {
+      fs.symlinkSync(symlinkTarget, symlinkPath, 'file');
+    } catch {
+      // Unprivileged Windows environments may disallow symlinks; directory guard above still verified.
+    }
+
+    const first = readCodexLocalQuota({ nowMs: baseMs, codexHome });
+    assert.equal(first.available, true);
+    assert.equal(first.stale, false);
+    assert.equal(first.fiveHour?.pct, 78);
+    assert.equal(first.weekly?.pct, 65);
+    assert.equal(first.fiveHour?.resetPassed, false);
+    assert.doesNotMatch(JSON.stringify(first), /[가-힣]/, 'Server quota output must stay i18n-clean');
+
+    // Mutate older file (mtime t-30s < newFile mtime t-10s) with token_count event at t-30s (> newFile event t-1m).
+    // Within 45s TTL, cache must serve the previously parsed result because (newestFile, mtimeMs, size) is unchanged.
+    const oldMtime = new Date(baseMs - 30_000);
+    fs.writeFileSync(oldFile, makeEvent(new Date(baseMs - 30_000).toISOString(), 90, 80, reset5hSec, resetWkIso), 'utf8');
+    fs.utimesSync(oldFile, oldMtime, oldMtime);
+
+    const cachedHit = readCodexLocalQuota({ nowMs: baseMs + 5_000, codexHome });
+    assert.equal(cachedHit.fiveHour?.pct, 78, 'Expected cached result within 45s TTL');
+
+    // force: true bypasses cache and sees updated event from oldFile (timestamp newer than newFile's event).
+    const forced = readCodexLocalQuota({ nowMs: baseMs + 5_000, codexHome, force: true });
+    assert.equal(forced.fiveHour?.pct, 10);
+    assert.equal(forced.weekly?.pct, 20);
+
+    // TTL expiration refreshes cache automatically without force.
+    const newUpdated = makeEvent(new Date(baseMs + 30_000).toISOString(), 50, 45, reset5hSec, resetWkIso);
+    fs.writeFileSync(newFile, newUpdated, 'utf8');
+    fs.utimesSync(newFile, new Date(baseMs + 30_000), new Date(baseMs + 30_000));
+    const invalidated = readCodexLocalQuota({ nowMs: baseMs + 10_000, codexHome });
+    assert.equal(invalidated.fiveHour?.pct, 50, 'Changing newestFile mtime/size must invalidate cache');
+    assert.equal(invalidated.weekly?.pct, 55);
+
+    // Advance past 30 min snapshot age & 45s cache TTL -> stale becomes true.
+    const staleRes = readCodexLocalQuota({
+      nowMs: baseMs + EXTERNAL_QUOTA_CACHE_TTL_MS + 35 * 60_000,
+      codexHome,
+    });
+    assert.equal(staleRes.stale, true);
+  });
+
+  it('reads custom external quota JSON (single-group, multi-group, >256KB rejection, missing/dir/symlink guards, env override)', () => {
+    const dir = makeTempDir('ext-quota-');
+    const nowMs = Date.parse('2026-12-22T12:00:00Z');
+    const missingFile = path.join(dir, 'missing.json');
+    assert.deepEqual(readExternalQuotaFile({ nowMs, quotaFile: missingFile }), []);
+
+    // Directory masquerading as file -> rejected.
+    const fakeDir = path.join(dir, 'dir.json');
+    fs.mkdirSync(fakeDir, { recursive: true });
+    assert.deepEqual(readExternalQuotaFile({ nowMs, quotaFile: fakeDir }), []);
+
+    // Single-group schema.
+    const singleFile = path.join(dir, 'single.json');
+    fs.writeFileSync(
+      singleFile,
+      JSON.stringify({
+        key: 'provider-a',
+        label: 'Provider A',
+        snapshot_at: new Date(nowMs - 5 * 60_000).toISOString(),
+        five_hour: { remaining_percent: 64.2, resets_at: new Date(nowMs + 3600_000).toISOString() },
+        seven_day: { used_percent: 25, resets_at_ms: nowMs + 86400_000 },
+      }),
+      'utf8',
+    );
+    const singleRes = readExternalQuotaFile({ nowMs, quotaFile: singleFile });
+    assert.equal(singleRes.length, 1);
+    assert.equal(singleRes[0].key, 'provider-a');
+    assert.equal(singleRes[0].label, 'Provider A');
+    assert.equal(singleRes[0].available, true);
+    assert.equal(singleRes[0].stale, false);
+    assert.equal(singleRes[0].fiveHour?.pct, 64);
+    assert.equal(singleRes[0].weekly?.pct, 75);
+    assert.doesNotMatch(JSON.stringify(singleRes), /[가-힣]/);
+
+    // Multi-group schema with top-level snapshot_at fallback.
+    const multiFile = path.join(dir, 'multi.json');
+    fs.writeFileSync(
+      multiFile,
+      JSON.stringify({
+        snapshot_at: new Date(nowMs - 40 * 60_000).toISOString(),
+        groups: [
+          {
+            key: 'alpha',
+            label: 'Alpha',
+            five_hour: { remaining_percent: 88 },
+          },
+          {
+            key: 'empty-ignored',
+            label: 'Empty',
+          },
+          {
+            key: 'beta',
+            label: 'Beta',
+            snapshot_at: new Date(nowMs - 2 * 60_000).toISOString(),
+            seven_day: { remaining_percent: 42 },
+          },
+        ],
+      }),
+      'utf8',
+    );
+    const multiRes = readExternalQuotaFile({ nowMs, quotaFile: multiFile });
+    assert.equal(multiRes.length, 2);
+    assert.equal(multiRes[0].key, 'alpha');
+    assert.equal(multiRes[0].stale, true);
+    assert.equal(multiRes[0].fiveHour?.pct, 88);
+    assert.equal(multiRes[1].key, 'beta');
+    assert.equal(multiRes[1].stale, false);
+    assert.equal(multiRes[1].weekly?.pct, 42);
+
+    // Oversized (>256KB) file rejected.
+    const bigFile = path.join(dir, 'big.json');
+    const pad = 'a'.repeat(MAX_EXTERNAL_QUOTA_FILE_BYTES + 10);
+    fs.writeFileSync(
+      bigFile,
+      JSON.stringify({ key: 'big', label: 'Big', five_hour: { remaining_percent: 50 }, pad }),
+      'utf8',
+    );
+    assert.deepEqual(readExternalQuotaFile({ nowMs, quotaFile: bigFile }), []);
+
+    // Symlink rejected where OS permits symlink creation.
+    const symFile = path.join(dir, 'sym.json');
+    try {
+      fs.symlinkSync(singleFile, symFile, 'file');
+      assert.deepEqual(readExternalQuotaFile({ nowMs, quotaFile: symFile }), []);
+    } catch {
+      // Unprivileged Windows environments may disallow symlinks.
+    }
+
+    // Env override + combined readExternalQuotaGroups.
+    const prevExt = process.env.AGY_EXTERNAL_QUOTA_FILE;
+    try {
+      process.env.AGY_EXTERNAL_QUOTA_FILE = singleFile;
+      const combined = readExternalQuotaGroups({ nowMs, codexHome: makeTempDir('codex-none-') });
+      assert.equal(combined.length, 2);
+      assert.equal(combined[0].key, 'codex');
+      assert.equal(combined[0].available, false);
+      assert.equal(combined[1].key, 'provider-a');
+      assert.equal(combined[1].available, true);
+    } finally {
+      if (prevExt === undefined) delete process.env.AGY_EXTERNAL_QUOTA_FILE;
+      else process.env.AGY_EXTERNAL_QUOTA_FILE = prevExt;
+    }
+  });
 });
 
 describe('AGY SUITE HUD — Hook Contract & Offline Defaults', () => {
@@ -1042,10 +1258,29 @@ describe('AGY SUITE HUD — Packaging & Zero Personal Leaks Audit', () => {
     const pluginJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
     assert.equal(pluginJson.name, 'agy-suite-hud');
     assert.equal(pluginJson.displayName, 'AGY SUITE — HUD');
-    assert.equal(pluginJson.version, '1.0.0');
+    assert.equal(pluginJson.version, '2.1.0');
     assert.equal(pluginJson.logo, 'assets/logo.svg');
     assert.equal(pluginJson.repository, 'https://github.com/BBsouS/agy-suite');
     assert.equal(pluginJson.suggestedPrompts.length, 3);
+    assert.match(pluginJson.description, /helium/i);
+    assert.match(pluginJson.description, /external local quota/i);
+
+    const indexHtml = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'hud_pane', 'index.html'), 'utf8');
+    assert.match(indexHtml, /id="quotaExtRow"/);
+    assert.match(indexHtml, /id="quotaExtItems"/);
+
+    const appJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'hud_pane', 'app.js'), 'utf8');
+    assert.match(appJs, /externalGroups/);
+    assert.ok(
+      appJs.indexOf('if (!q.ok && (!Array.isArray(q.groups)') < appJs.indexOf("const extRow = $('quotaExtRow')"),
+      'Row 2 external quota rendering must run after Row 1 check without early return',
+    );
+    const mainMjs = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'hud_pane', 'main.mjs'), 'utf8');
+    assert.ok(
+      mainMjs.indexOf("'agy.exe'") < mainMjs.indexOf("'agy.cmd'"),
+      'AGY_BIN_CANDIDATES must prioritize .exe ahead of .cmd',
+    );
+    assert.equal(mainMjs.includes('.vbs'), false, 'No .vbs launcher references allowed');
 
     const sidecarJson = JSON.parse(
       fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'hud_pane', 'sidecar.json'), 'utf8'),
@@ -1090,6 +1325,9 @@ describe('AGY SUITE HUD — Packaging & Zero Personal Leaks Audit', () => {
 
     const violations = [];
     for (const fp of files) {
+      if (/\.vbs$/i.test(fp)) {
+        violations.push(`${path.relative(PLUGIN_ROOT, fp)} forbidden .vbs script`);
+      }
       const text = fs.readFileSync(fp, 'utf8');
       for (const rx of forbiddenPatterns) {
         if (rx.test(text)) {

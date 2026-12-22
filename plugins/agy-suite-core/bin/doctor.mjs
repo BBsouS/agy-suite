@@ -1180,12 +1180,14 @@ function checkRuleByteBudget(geminiDir) {
   ];
   const stats = [];
   let worst = 'OK';
-  let foundAny = false;
+  let foundAlwaysLoaded = false;
+  let foundOnDemand = false;
+  let memoryExceeded = false;
 
   for (const target of targets) {
     const filePath = path.join(geminiDir, target.name);
     if (!fs.existsSync(filePath)) continue;
-    foundAny = true;
+    foundAlwaysLoaded = true;
     const text = fs.readFileSync(filePath, 'utf8');
     const chars = text.length;
     const bytes = Buffer.byteLength(text, 'utf8');
@@ -1193,14 +1195,25 @@ function checkRuleByteBudget(geminiDir) {
     if (bytes >= target.criticalBytes) {
       status = 'CRITICAL';
       worst = 'CRITICAL';
+      if (target.name === 'MEMORY.md') memoryExceeded = true;
     } else if (chars >= target.warnChars || bytes >= target.warnBytes) {
       status = 'WARN';
       if (worst !== 'CRITICAL') worst = 'WARN';
+      if (target.name === 'MEMORY.md') memoryExceeded = true;
     }
     stats.push(`${target.name}: ${chars} chars / ${bytes} bytes [${status}]`);
   }
 
-  if (!foundAny) {
+  const projectsPath = path.join(geminiDir, 'MEMORY_PROJECTS.md');
+  if (fs.existsSync(projectsPath)) {
+    foundOnDemand = true;
+    const text = fs.readFileSync(projectsPath, 'utf8');
+    const chars = text.length;
+    const bytes = Buffer.byteLength(text, 'utf8');
+    stats.push(`MEMORY_PROJECTS.md: ${chars} chars / ${bytes} bytes [INFO, on-demand]`);
+  }
+
+  if (!foundAlwaysLoaded && !foundOnDemand) {
     return {
       id: 'rule-byte-budget',
       severity: 'INFO',
@@ -1209,15 +1222,20 @@ function checkRuleByteBudget(geminiDir) {
     };
   }
 
+  const severity = foundAlwaysLoaded ? worst : 'INFO';
+  let recommendation;
+  if (severity !== 'OK' && severity !== 'INFO') {
+    recommendation = memoryExceeded
+      ? 'Antigravity truncates single always-loaded rule files past 24,000 bytes. Split per-project details from MEMORY.md into MEMORY_PROJECTS.md and move cold history into MEMORY_ARCHIVE.md (or trim GEMINI.md).'
+      : 'Antigravity truncates single always-loaded rule files past 24,000 bytes. Split per-project details into MEMORY_PROJECTS.md, move cold details into MEMORY_ARCHIVE.md, or trim GEMINI.md.';
+  }
+
   return {
     id: 'rule-byte-budget',
-    severity: worst,
+    severity,
     title: 'Rule & Memory Byte Budget (MEMORY 9.5K / GEMINI 12K warn; 24KB limit)',
     detail: stats.join('; '),
-    recommendation:
-      worst !== 'OK'
-        ? 'Antigravity truncates single always-loaded rule files past 24,000 bytes. Move cold details into MEMORY_ARCHIVE.md or trim GEMINI.md.'
-        : undefined,
+    recommendation,
   };
 }
 

@@ -1,4 +1,4 @@
-# AGY SUITE — Agent Installation Runbook (`INSTALL_FOR_AGENTS.md`)
+# AGY SUITE (`v2.1.0`) — Agent Installation Runbook (`INSTALL_FOR_AGENTS.md`)
 
 **한국어 / English Bilingual Runbook for Antigravity Agents**
 
@@ -44,12 +44,13 @@ Summarize the JSON findings clearly for the user in a short table (severity, che
 Use `ask_question` (or ask concisely in chat if unavailable) to confirm what the user wants to install:
 
 1. **Plugins to install / 설치할 플러그인** (multi-select):
-   - `(Recommended) agy-suite-hud` — Right-pane reasoning tabs + auto-calibrating compaction & fail-closed quota HUD (offline `raw` by default)
-   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `/rc` zero-token context recovery, `~1.2KB` Anti-Stall rules
-   - `agy-suite-sync (Labs)` — Cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional async Git sync & `WORK_NOTES.md` inbox
+   - `(Recommended) agy-suite-hud` — Right-pane reasoning tabs + auto-calibrating compaction (with `helium` family support), fail-closed quota HUD, and optional 2nd-row external local quota dock (offline `raw` by default)
+   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `/tokens` fork-deduped token/cache audit, `/watch` zero-token exit-on-event watcher, `/rc` (`v2.0.0`) zero-token context recovery, `~1.2KB` Anti-Stall rules
+   - `agy-suite-sync (Labs)` — Cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional on-demand `MEMORY_PROJECTS.md`, optional async Git sync & `WORK_NOTES.md` inbox
 2. **Optional flags / 추가 옵션** (multi-select):
    - `--apply-settings` — Apply comment-preserving JSONC settings patch (`heartbeatIntervalMs: 0`, `**/antigravity/**` exclusions) with `.agy-bak-*` backup
    - `--auto-open-hud` — Add rule to auto-open HUD sidecar (`agy-suite-hud` only)
+   - `--memory-projects` — Create on-demand `MEMORY_PROJECTS.md` starter (if missing) and set `memoryProjectsEnabled: true` in sync `config.json` (requires `sync` module; plain-prose `MEMORY-LOADER.md` guidance with zero always-loaded `@[...]` bloat)
    - `--work-notes` — Enable `WORK_NOTES.md` inbox (`workNotesEnabled: true`; requires `sync` module; remind user that Git mode requires a **trusted private single-owner repo** or a separate `WORK_NOTES`-only repo)
    - `--git-remote <url>` (and optional `--branch <name>`) — Configure Multi-PC async Git sync remote URL (`requires sync module`; skips starter creation so first sync pulls cleanly; leave unset for Local-Only zero-Git mode)
 

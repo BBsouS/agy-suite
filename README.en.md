@@ -1,8 +1,8 @@
-# AGY SUITE (`agy-suite`)
+# AGY SUITE (`agy-suite` `v2.1.0`)
 
 **[한국어](./README.md) | English**
 
-A zero-dependency, modular quality-of-life and observability suite for Antigravity. It ships as **3 independently toggleable static plugins** that address quota/compaction visibility, unexpected editor restarts, command stalls, sidebar session clutter, and cache-safe cross-session memory.
+A zero-dependency, modular quality-of-life and observability suite for Antigravity. It ships as **3 independently toggleable static plugins** that address quota/compaction visibility, unexpected editor restarts, command stalls, token/cache waste, sidebar session clutter, and cache-safe cross-session memory.
 
 > **Note**: `AGY SUITE` is a standalone repository separate from legacy `AGY ORBIT`. Install only the plugins you need, and toggle each one natively inside Antigravity's Customizations UI.
 
@@ -12,13 +12,13 @@ A zero-dependency, modular quality-of-life and observability suite for Antigravi
 
 | What You Are Experiencing | Plugin | What Changes |
 | :--- | :--- | :--- |
-| Anxious about remaining `5h`/weekly quota or how close you are to auto-compaction | **`agy-suite-hud`** | Adds a right-pane sidecar with model-family-aware compaction estimates, real KV cache hit %, and fail-closed `5h`/weekly quota gauges. |
+| Anxious about remaining `5h`/weekly quota or how close you are to auto-compaction | **`agy-suite-hud`** | Adds a right-pane sidecar with model-family-aware compaction estimates, real KV cache hit %, and fail-closed `5h`/weekly quota gauges (plus an optional 2nd-row external local quota dock). |
 | Want to watch the main agent and swarm workers' reasoning in real time | **`agy-suite-hud`** | Streams per-agent and per-swarm-worker reasoning tabs in offline `raw` mode by default. Zero background load when the pane is closed. |
 | Editor restarts mid-task or fans spin loudly from watcher/search indexing loops | **`agy-suite-core`** | `/doctor` diagnoses common causes and patches IDE/workspace settings with a comment-preserving JSONC patcher and `.agy-bak-*` backups. |
-| Shell commands or subagent waits hang indefinitely | **`agy-suite-core`** | Adds a compact `~1.2KB` Anti-Stall rule (`rules/AGENTS.md`) enforcing command timeouts and one-shot wait watchdogs. |
-| 100+ old conversations cluttering the sidebar | **`agy-suite-core`** | `/cleanup` safely archives idle conversations (`archived: true`, dry-run first), protecting current, running, pinned, and starred sessions without deleting transcripts. |
+| Shell commands or subagent waits hang indefinitely | **`agy-suite-core`** | Adds a compact `~1.2KB` Anti-Stall rule (`rules/AGENTS.md`) enforcing command timeouts and watchdogs, plus `/watch` for zero-token exit-on-event waiting. |
+| 100+ old conversations cluttering the sidebar or unclear token/cache waste | **`agy-suite-core`** | `/cleanup` safely archives idle conversations (`archived: true`, dry-run first) without deleting transcripts, and `/tokens` runs a fork-deduped token & cache waste audit. |
 | Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | `/rc` recovers constraints and decisions from local logs, compares checks with applied edits, and reports the next action in 5–10 lines. |
-| Context resets across sessions, or you want to queue tasks from another PC / bot | **`agy-suite-sync`** *(Opt-in / Labs)* | Provides cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional async Git sync, and a serverless `WORK_NOTES.md` Markdown inbox. |
+| Context resets across sessions, or you want to queue tasks from another PC / bot | **`agy-suite-sync`** *(Opt-in / Labs)* | Provides cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional on-demand `MEMORY_PROJECTS.md`, optional async Git sync, and a serverless `WORK_NOTES.md` Markdown inbox. |
 
 ---
 
@@ -28,17 +28,20 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
 
 1. **`agy-suite-hud` (`AGY SUITE — HUD`)**
    - Right-pane sidecar (`sidecar://agy-suite-hud/hud_pane/`) displaying per-agent and per-swarm-worker reasoning tabs alongside a bottom telemetry bar.
-   - **Model-family-aware auto-calibrating compaction estimate**: Tracks separate baselines (`~515K` Gemini, `~160K` Claude, `~100K` GPT-OSS) and distinguishes `CHECKPOINT` drops after manual `/compact` from real auto-compaction events.
+   - **Model-family-aware auto-calibrating compaction estimate**: Tracks separate baselines (`~515K` Gemini including the `helium` model family, `~160K` Claude, `~100K` GPT-OSS) and distinguishes `CHECKPOINT` drops after manual `/compact` from real auto-compaction events.
    - **Real KV cache hit %**: Computed directly from transcript usage metadata (`cache_read_tokens / (input_tokens + cache_read_tokens)`).
-   - **Fail-closed `5h` / `weekly` quota gauges**: Enforces a 10-minute max stale window and immediately fails closed (`—`) on schema mismatch rather than displaying guessed numbers.
+   - **Fail-closed `5h` / `weekly` quota gauges + 2nd-row external local quota dock**: Enforces a 10-minute max stale window and immediately fails closed (`—`) on schema mismatch rather than displaying guessed numbers. The optional 2nd row reads strictly local offline sources (`CODEX_HOME` local rollout sessions and custom `AGY_EXTERNAL_QUOTA_FILE` / `<hud-dataDir>/external-quota.json`) and stays hidden when unavailable so the HUD remains a single row.
    - Offline `raw` mode by default; optional Gemini 1st-person restoration is strictly opt-in.
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - Read-only `/doctor` diagnostics + comment-preserving JSONC patcher (`.agy-bak-*` backups, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` watcher/search exclusions).
    - `/cleanup` safe bulk session archiver (`ConversationService` `archived: true`, dry-run default, never calls `DeleteConversation`).
+   - **`/tokens` token & cache waste audit (`bin/token-audit.mjs`)**: Fork-deduped analysis (`--no-dedup` to disable), local system timezone by default with `--utc`, secret redaction in previews, and actionable alerts for `CRON_WASTE`, `HEAVY_COMPACTION`, `LOW_CACHE_HIT`, and model-switch thrash.
+   - **`/watch` zero-token exit-on-event watcher (`bin/event-watch.mjs`)**: Supports `command`, `file`, and `http` modes with SSRF/cloud IMDS blocking, a `1 MB` streamed HTTP body cap, `redirect: 'manual'`, startup regex validation, and secret redaction across output/reason/error fields.
    - **`/rc` zero-token context recovery (`v2.0.0`)** uses `--brief --no-fs-check --out auto`. It restores matching truncated turns, masks secrets, parses chained verification commands with multi-target scope isolation, and surfaces post-edit `VerificationGap` signals. Eligible extracts up to 12,000 characters with `< 3` compactions (and zero verification gaps at 2 compactions) reconcile directly; larger packets, heavy compaction (`>= 3`), or compacted verification gaps escalate to isolated Neon High+ review. `/rc opus` is opt-in. Git inspection is off by default.
    - Compact `~1.2KB` Anti-Stall rules (`rules/AGENTS.md`) and `/setup` helper.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, Opt-in / Labs)**
    - Cache-safe 2-tier memory: hot `MEMORY.md` (`<9,500 chars` / `18KB` budget with `SessionStart` warning) + on-demand `MEMORY_ARCHIVE.md`.
+   - **Optional on-demand `MEMORY_PROJECTS.md`**: Enable via `install.mjs --memory-projects` or `memoryProjectsEnabled` in `config.json`, with automatic remote discovery when present on origin. Referenced in `MEMORY-LOADER.md` as plain prose only (no always-loaded `@[...]` inline imports).
    - **Local-Only mode (default, zero Git)** vs. **Multi-PC async Git sync** (fast-path dirty check with `0` spawns on untouched turns, PID-liveness lock, `git merge-file` 3-way merge, best-effort pre-push secret-leak regex net).
    - Optional serverless `WORK_NOTES.md` Markdown inbox with `worknote:done` completion receipts.
 
@@ -56,7 +59,7 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
    - Every settings edit writes a timestamped `.agy-bak-*` backup and can be reverted via `--uninstall --restore-backups`. `~/.gemini/config/config.json` is never modified.
 
 > **Honest Disclosure**
-> - **100% Vibe-Coded Project**: All code, tests, and documentation in this repository were authored and iterated 100% through vibe coding with AI agents. While audited across 2 adversarial review passes and backed by `67` automated tests, please inspect the code and verify `npm test` and `--dry-run` output before applying it to your environment.
+> - **100% Vibe-Coded Project**: All code, tests, and documentation in this repository were authored and iterated 100% through vibe coding with AI agents. While audited across 2 adversarial review passes and backed by an automated test suite, please inspect the code and verify `npm test` and `--dry-run` output before applying it to your environment.
 > - **Optional 1st-Person Restoration vs. Verbatim Reasoning**: The default offline `raw` mode displays Antigravity's reasoning summary verbatim with zero alteration. If you opt in to **1st-person monologue restoration (`gemini` mode)**, the translation and natural-phrasing polish step may slightly diverge from a literal 100% word-for-word translation of the original reasoning text (stay in `raw` mode whenever you need exact verbatim text).
 > - **Internal Surface Dependencies**: `transcript_full.jsonl`, `agy -p /usage`, `ConversationService`, and `antigravity.heartbeatIntervalMs` rely on Antigravity internal surfaces that may change across releases. Adapters are isolated and fail closed when schemas drift.
 > - **Git Remote Sync Trust Boundary**: Because `MEMORY.md` is always loaded into session rules, **anyone with push access to your `MEMORY.md` sync repository must be fully trusted** (use a private, single-owner repository only). `GEMINI.md` is **never synced by default** unless explicitly opted in via `"syncGeminiMd": true` in `sync/config.json`. Resolve merge conflicts explicitly with `memory-sync.mjs --resolve=local|remote`.
@@ -96,8 +99,8 @@ node install.mjs --dry-run --modules=hud,core
 
 # 4. Install selected plugins (default: hud,core; or hud,core,sync)
 node install.mjs --modules=hud,core
-# Full install with settings patch and auto-open HUD rule:
-# node install.mjs --modules=hud,core,sync --apply-settings --auto-open-hud
+# Full install with settings patch, auto-open HUD rule, and MEMORY_PROJECTS.md:
+# node install.mjs --modules=hud,core,sync --apply-settings --auto-open-hud --memory-projects
 
 # 5. Uninstall (optionally restoring settings backups)
 node install.mjs --uninstall

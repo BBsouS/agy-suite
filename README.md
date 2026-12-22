@@ -1,8 +1,8 @@
-# AGY SUITE (`agy-suite`)
+# AGY SUITE (`agy-suite` `v2.1.0`)
 
 **한국어 | [English](./README.en.md)**
 
-반중력(Antigravity) 실사용 중 자주 겪는 **할당량·컨텍스트 불안, 잦은 재기동, 무한 멈춤, 세션 비대화, 기억 휘발**을 외부 의존성 `0개`의 정적 플러그인 3종으로 해결하는 모듈형 개선 키트입니다.
+반중력(Antigravity) 실사용 중 자주 겪는 **할당량·컨텍스트 불안, 잦은 재기동, 무한 멈춤, 토큰·캐시 낭비, 세션 비대화, 기억 휘발**을 외부 의존성 `0개`의 정적 플러그인 3종으로 해결하는 모듈형 개선 키트입니다.
 
 > **안내**: `AGY SUITE`는 기존 `AGY ORBIT`과 별개인 독립 저장소입니다. 필요한 플러그인만 골라 설치하고, Antigravity의 Customizations 화면에서 개별 스위치로 언제든 켜고 끌 수 있습니다.
 
@@ -12,13 +12,13 @@
 
 | 겪고 있는 문제 | 해결해 주는 플러그인 | 달라지는 점 |
 | :--- | :--- | :--- |
-| 남은 할당량(`5h`/주간)과 자동 압축까지 얼마나 남았는지 몰라 불안함 | **`agy-suite-hud`** | 오른쪽 사이드카에 모델별 압축 추정 게이지, 실제 KV 캐시 적중률, `5h`/주간 할당량 계기판을 띄워줍니다. |
+| 남은 할당량(`5h`/주간)과 자동 압축까지 얼마나 남았는지 몰라 불안함 | **`agy-suite-hud`** | 오른쪽 사이드카에 모델별 압축 추정 게이지, 실제 KV 캐시 적중률, `5h`/주간 할당량 계기판(및 외부 로컬 할당량 2단 도크)을 띄워줍니다. |
 | 에이전트나 스웜 워커가 지금 무슨 생각을 하는지 실시간으로 보고 싶음 | **`agy-suite-hud`** | 에이전트·스웜 워커별 추론 탭을 오프라인(`raw`) 기본 모드로 실시간 표시합니다. 창을 닫으면 부하가 `0`입니다. |
 | 작업 중 에디터가 갑자기 재기동되거나 팬이 심하게 돌며 버벅임 | **`agy-suite-core`** | `/doctor`로 원인을 점검하고, 기존 주석을 보존한 채 백업(`.agy-bak-*`) 후 안전하게 설정을 패치합니다. |
-| 명령 실행이나 서브에이전트 대기 중 끝없이 멈춰 있음 | **`agy-suite-core`** | 약 `1.2KB`의 경량 멈춤 방지 수칙(`rules/AGENTS.md`)으로 타임아웃과 워치독 습관을 고정합니다. |
-| 오래된 대화방이 100개 넘게 쌓여 왼쪽 목록이 지저분함 | **`agy-suite-core`** | `/cleanup`으로 현재·실행 중·핀·별표 대화를 보호한 채 유휴 세션만 삭제 없이 안전하게 보관(`archived: true`)합니다. |
+| 명령 실행이나 서브에이전트 대기 중 끝없이 멈춰 있음 | **`agy-suite-core`** | 약 `1.2KB`의 경량 멈춤 방지 수칙(`rules/AGENTS.md`)으로 타임아웃과 워치독 습관을 고정하고, `/watch`로 0-토큰 이벤트 대기를 수행합니다. |
+| 오래된 대화방이 100개 넘게 쌓여 왼쪽 목록이 지저분하거나 토큰이 어디서 새는지 모름 | **`agy-suite-core`** | `/cleanup`으로 유휴 세션을 삭제 없이 보관(`archived: true`)하고, `/tokens`로 포크 중복 제거 토큰·캐시 낭비 항목을 점검합니다. |
 | 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `/rc`가 로컬 기록에서 제약과 결정을 복원하고 실제 수정 내역과 검증 결과를 대조해 다음 할 일을 5~10줄로 알려 줍니다. |
-| 새 대화를 열 때마다 이전 맥락을 잊어버리거나, 여러 PC/외부 봇과 작업 메모를 나누고 싶음 | **`agy-suite-sync`** *(선택 / Labs)* | 캐시를 깨지 않는 2단 기억장(`MEMORY.md` + `MEMORY_ARCHIVE.md`), 선택형 비동기 Git 동기화, 무서버 `WORK_NOTES.md` 인박스를 제공합니다. |
+| 새 대화를 열 때마다 이전 맥락을 잊어버리거나, 여러 PC/외부 봇과 작업 메모를 나누고 싶음 | **`agy-suite-sync`** *(선택 / Labs)* | 캐시를 깨지 않는 2단 기억장(`MEMORY.md` + `MEMORY_ARCHIVE.md`), 선택형 온디맨드 `MEMORY_PROJECTS.md`, 비동기 Git 동기화, 무서버 `WORK_NOTES.md` 인박스를 제공합니다. |
 
 ---
 
@@ -28,17 +28,20 @@
 
 1. **`agy-suite-hud` (`AGY SUITE — HUD`)**
    - 우측 사이드카(`sidecar://agy-suite-hud/hud_pane/`)에 에이전트 및 스웜 워커별 추론 탭과 하단 계기판 바를 제공합니다.
-   - **모델군별 자동 보정 압축 추정치**: `Gemini (~515K)`, `Claude (~160K)`, `GPT-OSS (~100K)` 기준선을 분리 추적하며, 수동 `/compact` 직후의 `CHECKPOINT`와 실제 자동 압축을 구분합니다.
+   - **모델군별 자동 보정 압축 추정치**: `Gemini (~515K, Helium 모델군 포함)`, `Claude (~160K)`, `GPT-OSS (~100K)` 기준선을 분리 추적하며, 수동 `/compact` 직후의 `CHECKPOINT`와 실제 자동 압축을 구분합니다.
    - **실제 KV 캐시 적중률**: 트랜스크립트 사용량 메타데이터(`cache_read_tokens / (input_tokens + cache_read_tokens)`)를 그대로 표시합니다.
-   - **Fail-Closed 할당량 게이지**: `5h` / `weekly` 잔여량을 표시하되, 최대 `10분` 만료 제한과 스키마 불일치 시 즉시 닫힘(`—`) 정책을 적용합니다.
+   - **Fail-Closed 할당량 게이지 + 2단 외부 로컬 할당량 도크**: `5h` / `weekly` 잔여량을 표시하되, 최대 `10분` 만료 제한과 스키마 불일치 시 즉시 닫힘(`—`) 정책을 적용합니다. 하단 2단 도크는 `CODEX_HOME` 로컬 롤아웃 세션과 사용자 정의 `AGY_EXTERNAL_QUOTA_FILE`(기본 `<hud-dataDir>/external-quota.json`)을 오프라인으로 읽으며, 사용 가능한 외부 데이터가 없으면 숨겨져 1단 HUD를 유지합니다.
    - 기본 모드는 완전 오프라인 `raw`이며, 원할 때만 설정에서 Gemini 1인칭 복원을 Opt-In 할 수 있습니다.
 2. **`agy-suite-core` (`AGY SUITE — Core`)**
    - 읽기 전용 `/doctor` 환경 진단과 주석 보존형 JSONC 패처(`.agy-bak-*` 백업, `antigravity.heartbeatIntervalMs: 0`, `**/antigravity/**` 감시/검색 제외).
    - `/cleanup` 구형 유휴 세션 일괄 안전 아카이브(드라이런 기본, 삭제 API 호출 없음).
+   - **`/tokens` 토큰·캐시 낭비 감사(`bin/token-audit.mjs`)**: 포크 중복 제거(`--no-dedup` 해제 가능), 시스템 로컬 시간대 기본 표기 및 `--utc` 지원, 출력 내 시크릿 마스킹, `CRON_WASTE`·`HEAVY_COMPACTION`·`LOW_CACHE_HIT` 등 낭비 신호 탐지.
+   - **`/watch` 0-토큰 이벤트 대기 워처(`bin/event-watch.mjs`)**: `command` / `file` / `http` 3가지 모드로 조건 충족 시 종료하며, SSRF/클라우드 IMDS 호스트 차단, 응답 크기 `1MB` 제한, `redirect: 'manual'`, 출력·에러 시크릿 마스킹, 정규식 사전 검증을 기본 적용합니다.
    - **`/rc` 0-토큰 컨텍스트 복구(`v2.0.0`)**는 `--brief --no-fs-check --out auto`로 실행합니다. 일치하는 원문이 있으면 잘린 발화를 복원하고, 민감 정보를 가리며, 체이닝 검증·다중 파일 타깃 격리·수정 후 미재실행 검증 갭(`VerificationGap`)을 추적합니다. `12,000자` 이하이면서 압축 `3회` 미만(`2회` 압축 시 검증 갭 `0건`)인 완전한 추출본은 직접 대조하고, 초과·누적 압축·검증 갭 승격 시 `Neon High` 이상으로 격리 검토합니다. `/rc opus`는 명시적으로 요청할 때만 사용하며 Git 조회는 기본적으로 꺼져 있습니다.
    - `~1.2KB` 초경량 멈춤 방지 수칙(`rules/AGENTS.md`) 및 `/setup` 안내.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, 선택 / Labs)**
    - 캐시 보존형 2단 기억장: 상시 로드되는 `MEMORY.md`(`9,500자` / `18KB` 이하 유지, 초과 시 `SessionStart` 경고) + 온디맨드 `MEMORY_ARCHIVE.md`.
+   - **선택형 온디맨드 `MEMORY_PROJECTS.md`**: `install.mjs --memory-projects` 옵션 또는 `config.json`의 `memoryProjectsEnabled`로 활성화하며, 원격 저장소에 파일이 있을 때 자동 감지해 동기화합니다. 상시 로드 `@[...]` 지시어 없이 `MEMORY-LOADER.md` 일반 문장 안내로만 참조해 프리픽스 캐시 비대화를 막습니다.
    - **로컬 전용 모드(기본, Git 불필요)**와 **멀티 PC 비동기 Git 동기화 모드** 지원(변경 없는 턴은 스폰 `0회` 고속 통과, PID 생존 검증 락, `git merge-file` 3-way 병합, 푸시 직전 최후 안전망 시크릿 정규식 검사).
    - 선택형 무서버 마크다운 작업노트 인박스(`WORK_NOTES.md`, `worknote:done` 완료 영수증 기반).
 
@@ -56,7 +59,7 @@
    - 설정을 수정할 때는 반드시 `.agy-bak-*` 백업을 만들고, `--uninstall --restore-backups`로 깔끔하게 되돌릴 수 있습니다. `~/.gemini/config/config.json`은 절대 수정하지 않습니다.
 
 > **정직한 기술 고지 (Honest Disclosure)**
-> - **100% 바이브 코딩 제작물**: 이 저장소의 코드·테스트·문서는 100% AI 에이전트와의 바이브 코딩으로 작성·검증되었습니다. 외부 모델 2패스 보안·품질 감사와 `67개` 자동 테스트를 거쳤지만, 실제 환경에 적용하기 전에는 반드시 `npm test`와 `--dry-run` 결과를 직접 확인하시고 사용하시기 바랍니다.
+> - **100% 바이브 코딩 제작물**: 이 저장소의 코드·테스트·문서는 100% AI 에이전트와의 바이브 코딩으로 작성·검증되었습니다. 외부 모델 2패스 보안·품질 감사와 자동 테스트 스위트를 거쳤지만, 실제 환경에 적용하기 전에는 반드시 `npm test`와 `--dry-run` 결과를 직접 확인하시고 사용하시기 바랍니다.
 > - **속마음 1인칭 복원(Opt-In)의 원문 차이**: 기본 `raw` 모드는 추론 요약을 가공 없이 그대로 표시합니다. 다만 설정에서 선택형 **1인칭 독백 복원(`gemini` 모드)**을 켤 경우 번역 및 자연스러운 구어체 폴리싱 과정이 더해지므로, 출력 문장이 영문 원문 추론과 100% 직역 수준으로 일치하지 않을 수 있습니다(원문 그대로 보려면 기본 `raw` 모드를 사용하십시오).
 > - **내부 규격 의존성**: `transcript_full.jsonl`, `agy -p /usage`, `ConversationService`, `antigravity.heartbeatIntervalMs`는 Antigravity의 비공개 내부 인터페이스에 의존하므로 향후 업데이트에 따라 동작이 달라질 수 있습니다. 이를 대비해 어댑터를 격리하고 파싱 실패 시 추측치를 띄우지 않는 `fail-closed` 방식으로 설계했습니다.
 > - **Git 원격 동기화 신뢰 경계**: `MEMORY.md`는 `rules/`로 상시 로드되므로, 원격 저장소에 **푸시 권한이 있는 모든 주체는 완전 신뢰 대상**으로 간주해야 합니다(본인 단독 비공개 저장소만 사용). `GEMINI.md`는 기본값에서 **절대 동기화되지 않으며**, `sync/config.json`에서 `"syncGeminiMd": true`로 명시적 옵트인한 경우에만 추적됩니다. 충돌 복구가 필요할 때는 `memory-sync.mjs --resolve=local|remote`를 사용합니다.
@@ -96,8 +99,8 @@ node install.mjs --dry-run --modules=hud,core
 
 # 4. 원하는 플러그인 설치 (예: hud + core, 또는 전체 hud,core,sync)
 node install.mjs --modules=hud,core
-# 전체 설치 + 설정 패치 + HUD 자동 열기 룰 포함 예시:
-# node install.mjs --modules=hud,core,sync --apply-settings --auto-open-hud
+# 전체 설치 + 설정 패치 + HUD 자동 열기 룰 + MEMORY_PROJECTS.md 포함 예시:
+# node install.mjs --modules=hud,core,sync --apply-settings --auto-open-hud --memory-projects
 
 # 5. 제거 (필요 시 백업 복원 포함)
 node install.mjs --uninstall

@@ -39,6 +39,7 @@ const DEFAULT_INSTALL_MODULES = ['hud', 'core'];
 const FALLBACK_STARTERS = Object.freeze({
   'MEMORY.md': `# Active Working Memory\n\nKeep this file concise (< 9,500 chars / 18 KB) to preserve KV prefix cache and avoid 24 KB rule truncation.\nMove completed details to MEMORY_ARCHIVE.md.\n`,
   'MEMORY_ARCHIVE.md': `# Memory Archive\n\nOn-demand historical notes (not always loaded into system rules).\n`,
+  'MEMORY_PROJECTS.md': `# Project Deep Index\n\nOn-demand per-project reference (architecture, key files, test commands, runbooks; not always loaded into system rules).\n`,
   'WORK_NOTES.md': `# Work Notes Inbox\n\n<!-- External bots or mobile tools append worknote:start / worknote:end blocks below. -->\n`,
 });
 
@@ -325,6 +326,7 @@ export function parseInstallArgs(argv) {
     applySettings: false,
     autoOpenHud: false,
     workNotes: false,
+    memoryProjects: false,
     gitRemote: '',
     hasGitRemote: false,
     branch: '',
@@ -349,6 +351,7 @@ export function parseInstallArgs(argv) {
     else if (arg === '--apply-settings') opts.applySettings = true;
     else if (arg === '--auto-open-hud') opts.autoOpenHud = true;
     else if (arg === '--work-notes') opts.workNotes = true;
+    else if (arg === '--memory-projects') opts.memoryProjects = true;
     else if (arg === '--modules' && argv[i + 1] !== undefined) opts.modulesRaw = argv[++i];
     else if (arg.startsWith('--modules=')) opts.modulesRaw = arg.slice('--modules='.length);
     else if (arg === '--git-remote' && argv[i + 1] !== undefined) {
@@ -564,6 +567,7 @@ function initializeSyncUserFiles({
   gitRemote,
   branch,
   workNotes,
+  memoryProjects,
   dryRun,
 }) {
   const syncSrcTemplates = path.join(pluginsSrcDir, PLUGINS.sync.slug, 'templates');
@@ -596,10 +600,16 @@ function initializeSyncUserFiles({
     workNotesEnabled: effectiveWorkNotes,
     syncGeminiMd: effectiveSyncGeminiMd,
   };
+  if (memoryProjects) {
+    nextConfig.memoryProjectsEnabled = true;
+  }
   delete nextConfig.gitEnabled;
   delete nextConfig.syncWorkNotes;
 
   const candidateStarters = ['MEMORY.md', 'MEMORY_ARCHIVE.md'];
+  if (memoryProjects) {
+    candidateStarters.push('MEMORY_PROJECTS.md');
+  }
   if (workNotes) {
     candidateStarters.push('WORK_NOTES.md');
   }
@@ -657,6 +667,7 @@ Options:
   --git-remote <url>           Configure multi-PC Git sync remote URL in sync/config.json (requires sync module)
   --branch <name>              Git branch for sync/config.json (default: main; requires sync module)
   --work-notes                 Enable WORK_NOTES.md bridge (requires sync module)
+  --memory-projects            Create on-demand MEMORY_PROJECTS.md starter and enable sync (requires sync module)
   --uninstall                  Remove installed agy-suite-* plugins (never edits config.json)
   --restore-backups            With full --uninstall, restore earliest pre-suite settings backups (backs up current file first)
   --workspace <path>           Target .code-workspace file for --doctor or --apply-settings (takes precedence over global IDE profile)
@@ -851,9 +862,9 @@ export function runInstaller(
   // Mode 3: Install
   const modules = parseModulesList(opts.modulesRaw, DEFAULT_INSTALL_MODULES);
 
-  if (!modules.includes('sync') && (opts.hasGitRemote || opts.workNotes || opts.hasBranch)) {
+  if (!modules.includes('sync') && (opts.hasGitRemote || opts.workNotes || opts.memoryProjects || opts.hasBranch)) {
     throw new Error(
-      'Options --git-remote, --branch, and --work-notes require the "sync" module. Include "sync" in --modules (e.g. --modules=hud,core,sync).',
+      'Options --git-remote, --branch, --work-notes, and --memory-projects require the "sync" module. Include "sync" in --modules (e.g. --modules=hud,core,sync).',
     );
   }
 
@@ -891,6 +902,7 @@ export function runInstaller(
         gitRemote: validatedGitRemote,
         branch: validatedBranch,
         workNotes: opts.workNotes,
+        memoryProjects: opts.memoryProjects,
         dryRun: true,
       });
     }
@@ -994,6 +1006,7 @@ export function runInstaller(
       gitRemote: validatedGitRemote,
       branch: validatedBranch,
       workNotes: opts.workNotes,
+      memoryProjects: opts.memoryProjects,
       dryRun: false,
     });
   }

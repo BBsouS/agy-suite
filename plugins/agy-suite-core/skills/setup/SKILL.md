@@ -15,8 +15,8 @@ AGY SUITE ships as **3 independently toggleable static plugins** so users can en
 Share these clickable Customizations links with the user so they can toggle any module directly:
 
 - [AGY SUITE — HUD](customization://agy-suite-hud) — Right-pane reasoning, auto-calibrating compaction meter, and fail-closed quota HUD.
-- [AGY SUITE — Core](customization://agy-suite-core) — `/doctor` diagnostics, comment-preserving JSONC patcher, `/cleanup` session archiver, `/rc` zero-token context recovery, and compact Anti-Stall rules.
-- [AGY SUITE — Memory & Bridge](customization://agy-suite-sync) — Opt-in 2-tier `MEMORY.md` loader, local or multi-PC async Git sync, and serverless `WORK_NOTES.md` bridge.
+- [AGY SUITE — Core](customization://agy-suite-core) — `/doctor` diagnostics, comment-preserving JSONC patcher, `/tokens` fork-deduped token & cache waste auditor, `/watch` zero-token background event watcher, `/cleanup` session archiver, `/rc` zero-token context recovery, and compact Anti-Stall rules.
+- [AGY SUITE — Memory & Bridge](customization://agy-suite-sync) — Opt-in 2-tier `MEMORY.md` loader, optional on-demand `MEMORY_PROJECTS.md`, local or multi-PC async Git sync, and serverless `WORK_NOTES.md` bridge.
 
 ## Reconfigure or Uninstall via CLI
 
@@ -28,7 +28,7 @@ node install.mjs --dry-run --modules=hud,core,sync
 
 # Install selected modules (default: hud,core; use all for hud,core,sync)
 node install.mjs --modules=hud,core
-node install.mjs --modules=all --auto-open-hud --work-notes
+node install.mjs --modules=all --auto-open-hud --memory-projects --work-notes
 
 # Apply comment-preserving IDE stability patches (creates .agy-bak-* backups)
 node install.mjs --apply-settings

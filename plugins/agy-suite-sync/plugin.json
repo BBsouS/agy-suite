@@ -1,8 +1,8 @@
 {
   "name": "agy-suite-sync",
   "displayName": "AGY SUITE — Memory & Bridge",
-  "version": "1.0.0",
-  "description": "Cache-safe 2-tier Markdown memory (MEMORY.md + on-demand MEMORY_ARCHIVE.md), optional multi-PC async Git sync with 3-way merge and secret guard, and an on-demand WORK_NOTES.md inbox bridge.",
+  "version": "2.1.0",
+  "description": "Cache-safe 2-tier Markdown memory (MEMORY.md + on-demand MEMORY_PROJECTS.md / MEMORY_ARCHIVE.md), optional multi-PC async Git sync with 3-way merge and secret guard, and an on-demand WORK_NOTES.md inbox bridge.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/BBsouS/agy-suite",
   "suggestedPrompts": [
