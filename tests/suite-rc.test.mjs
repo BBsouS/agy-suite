@@ -846,9 +846,14 @@ test('rc SKILL.md v2 contract: untrusted data, isolated handoff, verification, b
   assert.match(md, /AUTO_RESUME.*same turn.*Tier-0 pre-flight/);
   assert.match(md, /PAUSE_FOR_DECISION.*Never auto-run destructive, external, paid or ambiguous/);
   assert.match(md, /IDLE_CLEAN.*stop/);
-  assert.match(md, /v2\.0\.0/);
+  assert.match(md, /v2\.1\.0/);
+  assert.match(md, /\[AUTO-RC S1\]/);
+  assert.match(md, /\[AUTO-RC S2\]/);
+  assert.match(md, /자동 \/rc 요약/);
+  assert.match(md, /AGY_AUTO_RC_DISABLED=1/);
+  assert.match(md, /--report/);
   const body = md.split(/^---\r?$/m)[2].split('## Credits')[0];
-  assert.ok(body.length <= 3500);
+  assert.ok(body.length <= 3500, `SKILL.md body too long: ${body.length}`);
 });
 
 test('rc extractor: Gear 2 hardening covers truncated PEM body, escaped JSON, quoted spaces, Auth schemes, hyphen JWT, errored ask_question, and node --test hints', async () => {

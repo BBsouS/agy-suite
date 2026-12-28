@@ -1,4 +1,4 @@
-# AGY SUITE (`v2.1.0`) — Agent Installation Runbook (`INSTALL_FOR_AGENTS.md`)
+# AGY SUITE (`v2.2.0`) — Agent Installation Runbook (`INSTALL_FOR_AGENTS.md`)
 
 **한국어 / English Bilingual Runbook for Antigravity Agents**
 
@@ -45,7 +45,7 @@ Use `ask_question` (or ask concisely in chat if unavailable) to confirm what the
 
 1. **Plugins to install / 설치할 플러그인** (multi-select):
    - `(Recommended) agy-suite-hud` — Right-pane reasoning tabs + auto-calibrating compaction (with `helium` family support), fail-closed quota HUD, and optional 2nd-row external local quota dock (offline `raw` by default)
-   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `/tokens` fork-deduped token/cache audit, `/watch` zero-token exit-on-event watcher, `/rc` (`v2.0.0`) zero-token context recovery, `~1.2KB` Anti-Stall rules
+   - `(Recommended) agy-suite-core` — `/doctor` diagnostics, `/cleanup` safe session archiver, `/tokens` fork-deduped token/cache audit, `/watch` zero-token exit-on-event watcher, `/rc` (`v2.1.0`) manual + automatic `PreInvocation` compaction recovery (2-stage routing, duplicate `/rc` auto-cancel, 4-gate safety & circuit breaker, opt-out via `AGY_AUTO_RC_DISABLED=1`), `~1.2KB` Anti-Stall rules
    - `agy-suite-sync (Labs)` — Cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional on-demand `MEMORY_PROJECTS.md`, optional async Git sync & `WORK_NOTES.md` inbox
 2. **Optional flags / 추가 옵션** (multi-select):
    - `--apply-settings` — Apply comment-preserving JSONC settings patch (`heartbeatIntervalMs: 0`, `**/antigravity/**` exclusions) with `.agy-bak-*` backup

@@ -89,3 +89,21 @@ To avoid creating useless phantom files, `doctor.mjs` probes `Antigravity IDE/Us
 - `[AGY SUITE — HUD](customization://agy-suite-hud)`
 - `[AGY SUITE — Core](customization://agy-suite-core)`
 - `[AGY SUITE — Memory & Bridge](customization://agy-suite-sync)`
+
+---
+
+## 7. Automatic `/rc` (`PreInvocation` Hook) Troubleshooting
+
+### Symptom: Auto-RC Stopped Firing After Repeated Compactions (Cascade Circuit Breaker)
+Automatic `/rc` enforces a cascade circuit breaker and a per-session cap (`10` runs) so back-to-back compactions cannot trigger an infinite recovery loop. Run the Auto-RC hook script with `--report` to see whether the breaker tripped or the session cap was reached, then either start a fresh conversation or run manual `/rc force` when you explicitly want one more check.
+
+### Symptom: Manual `/rc` Was Auto-Canceled Right After Compaction
+If Automatic `/rc` already ran on the recent turn, a manual `/rc` is canceled (`terminate`) to avoid duplicate work. Use `/rc force` or `/rc opus` to run immediately, or set `AGY_AUTO_RC_CANCEL_MODE=soft` to inject a 1-line skip directive (`MANUAL_RC_SKIP`) instead of hard-terminating the turn.
+
+### Symptom: Disabling Auto-RC or Limiting Stage 2 Audits
+Set one of the environment flags below (manual `/rc` remains usable):
+- `AGY_AUTO_RC_DISABLED=1` or `AGY_AUTO_RC=0`: disable the `PreInvocation` Auto-RC hook completely.
+- `AGY_AUTO_RC_STAGE1_ONLY=1`: keep Auto-RC in Stage 1 silent parallel reconcile without spawning Stage 2 isolated audits.
+
+### Symptom: Both `agy-suite-core` and Standalone `agy-rc` Are Installed
+Coexistence dedupe prevents duplicate firing for the same `CHECKPOINT`. If you no longer need both, uninstall one of them (e.g., `node install-rc.mjs --uninstall` for the standalone plugin) to keep Customizations clean.

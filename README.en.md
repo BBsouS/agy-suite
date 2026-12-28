@@ -1,4 +1,4 @@
-# AGY SUITE (`agy-suite` `v2.1.0`)
+# AGY SUITE (`agy-suite` `v2.2.0`)
 
 **[한국어](./README.md) | English**
 
@@ -17,7 +17,7 @@ A zero-dependency, modular quality-of-life and observability suite for Antigravi
 | Editor restarts mid-task or fans spin loudly from watcher/search indexing loops | **`agy-suite-core`** | `/doctor` diagnoses common causes and patches IDE/workspace settings with a comment-preserving JSONC patcher and `.agy-bak-*` backups. |
 | Shell commands or subagent waits hang indefinitely | **`agy-suite-core`** | Adds a compact `~1.2KB` Anti-Stall rule (`rules/AGENTS.md`) enforcing command timeouts and watchdogs, plus `/watch` for zero-token exit-on-event waiting. |
 | 100+ old conversations cluttering the sidebar or unclear token/cache waste | **`agy-suite-core`** | `/cleanup` safely archives idle conversations (`archived: true`, dry-run first) without deleting transcripts, and `/tokens` runs a fork-deduped token & cache waste audit. |
-| Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | `/rc` recovers constraints and decisions from local logs, compares checks with applied edits, and reports the next action in 5–10 lines. |
+| Agent forgets early prohibitions or mixes outdated specs after repeated compactions | **`agy-suite-core`** | An Automatic `/rc` `PreInvocation` hook detects `CHECKPOINT` compaction at zero token cost and recovers constraints immediately (alongside manual `/rc`), canceling redundant calls and appending a compact 2–3 line summary footer. |
 | Context resets across sessions, or you want to queue tasks from another PC / bot | **`agy-suite-sync`** *(Opt-in / Labs)* | Provides cache-safe 2-tier memory (`MEMORY.md` + `MEMORY_ARCHIVE.md`), optional on-demand `MEMORY_PROJECTS.md`, optional async Git sync, and a serverless `WORK_NOTES.md` Markdown inbox. |
 
 ---
@@ -37,7 +37,11 @@ One deterministic CLI (`install.mjs`) installs up to 3 standalone plugins into `
    - `/cleanup` safe bulk session archiver (`ConversationService` `archived: true`, dry-run default, never calls `DeleteConversation`).
    - **`/tokens` token & cache waste audit (`bin/token-audit.mjs`)**: Fork-deduped analysis (`--no-dedup` to disable), local system timezone by default with `--utc`, secret redaction in previews, and actionable alerts for `CRON_WASTE`, `HEAVY_COMPACTION`, `LOW_CACHE_HIT`, and model-switch thrash.
    - **`/watch` zero-token exit-on-event watcher (`bin/event-watch.mjs`)**: Supports `command`, `file`, and `http` modes with SSRF/cloud IMDS blocking, a `1 MB` streamed HTTP body cap, `redirect: 'manual'`, startup regex validation, and secret redaction across output/reason/error fields.
-   - **`/rc` zero-token context recovery (`v2.0.0`)** uses `--brief --no-fs-check --out auto`. It restores matching truncated turns, masks secrets, parses chained verification commands with multi-target scope isolation, and surfaces post-edit `VerificationGap` signals. Eligible extracts up to 12,000 characters with `< 3` compactions (and zero verification gaps at 2 compactions) reconcile directly; larger packets, heavy compaction (`>= 3`), or compacted verification gaps escalate to isolated Neon High+ review. `/rc opus` is opt-in. Git inspection is off by default.
+   - **`/rc` zero-token context recovery (`v2.1.0` · manual + Automatic `PreInvocation` hook)**:
+     - **0-token `CHECKPOINT` detection**: A `PreInvocation` hook inspects local compaction checkpoints with zero LLM token overhead and fails open (`{}`) on errors or unsupported surfaces.
+     - **2-stage routing**: **Stage 1** (light compaction) runs a silent parallel reconcile with no extra turn delay and appends a 2–3 line `자동 /rc 요약` footer. **Stage 2** (`>= 3` cumulative compactions or `>= 2` with unverified edits) keeps the main context clean and dispatches an isolated `research`/`agy -p` cross-audit.
+     - **Duplicate manual `/rc` auto-cancel**: If Automatic `/rc` just ran on the recent turn and you reflexively type `/rc`, redundant work is auto-canceled at zero extra tokens (override anytime with `/rc force` or `/rc opus`).
+     - **4-gate isolation, circuit breaker & CLI**: Never fires inside subagents, swarm workers, or headless `antigravity-cli` runs, and caps runaway loops with a cascade circuit breaker plus a per-session cap (`10`). Inspect activity via `--report`, or opt out completely via `AGY_AUTO_RC_DISABLED=1` (`AGY_AUTO_RC=0`). Manual `/rc` keeps `--brief --no-fs-check --out auto`, the 12,000-character threshold, `Neon High`+ isolated review, and explicit opt-in `/rc opus`.
    - Compact `~1.2KB` Anti-Stall rules (`rules/AGENTS.md`) and `/setup` helper.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, Opt-in / Labs)**
    - Cache-safe 2-tier memory: hot `MEMORY.md` (`<9,500 chars` / `18KB` budget with `SessionStart` warning) + on-demand `MEMORY_ARCHIVE.md`.
@@ -107,12 +111,14 @@ node install.mjs --uninstall
 # node install.mjs --uninstall --restore-backups
 ```
 
-### Option C: Install `/rc` Alone as a Standalone Skill
+### Option C: Install `/rc` Alone (Standalone Package or Skill)
 
-`plugins/agy-suite-core/skills/rc/` is completely self-contained (`./scripts/recover-context.mjs`). Copy just that `rc/` folder if you only want `/rc` without the rest of AGY SUITE:
+For automatic `PreInvocation` compaction recovery without the rest of AGY SUITE, download **`agy-rc-skill-v2.1.0.zip`** from the [latest release](https://github.com/BBsouS/agy-suite/releases/latest) and run `node install-rc.mjs` (built-in coexistence dedupe prevents double-firing if `agy-suite-core` is also installed).
+
+If you only want the manual `/rc` skill, `plugins/agy-suite-core/skills/rc/` is self-contained (`./scripts/recover-context.mjs`):
 
 ```bash
-# Global install (available in all workspaces):
+# Global install (manual /rc available in all workspaces):
 # macOS / Linux:
 mkdir -p ~/.gemini/config/skills && cp -R ./plugins/agy-suite-core/skills/rc ~/.gemini/config/skills/rc
 # Windows PowerShell:

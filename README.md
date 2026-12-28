@@ -1,4 +1,4 @@
-# AGY SUITE (`agy-suite` `v2.1.0`)
+# AGY SUITE (`agy-suite` `v2.2.0`)
 
 **한국어 | [English](./README.en.md)**
 
@@ -17,7 +17,7 @@
 | 작업 중 에디터가 갑자기 재기동되거나 팬이 심하게 돌며 버벅임 | **`agy-suite-core`** | `/doctor`로 원인을 점검하고, 기존 주석을 보존한 채 백업(`.agy-bak-*`) 후 안전하게 설정을 패치합니다. |
 | 명령 실행이나 서브에이전트 대기 중 끝없이 멈춰 있음 | **`agy-suite-core`** | 약 `1.2KB`의 경량 멈춤 방지 수칙(`rules/AGENTS.md`)으로 타임아웃과 워치독 습관을 고정하고, `/watch`로 0-토큰 이벤트 대기를 수행합니다. |
 | 오래된 대화방이 100개 넘게 쌓여 왼쪽 목록이 지저분하거나 토큰이 어디서 새는지 모름 | **`agy-suite-core`** | `/cleanup`으로 유휴 세션을 삭제 없이 보관(`archived: true`)하고, `/tokens`로 포크 중복 제거 토큰·캐시 낭비 항목을 점검합니다. |
-| 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `/rc`가 로컬 기록에서 제약과 결정을 복원하고 실제 수정 내역과 검증 결과를 대조해 다음 할 일을 5~10줄로 알려 줍니다. |
+| 긴 세션에서 자동 압축이 여러 번 돌아 초반 금지 사항을 까먹거나 지시가 꼬임 | **`agy-suite-core`** | `PreInvocation` 자동 `/rc` 훅이 `CHECKPOINT` 압축을 0-토큰으로 감지해 즉시 맥락을 복구하고(수동 `/rc` 병행), 중복 호출 자동 취소와 2~3줄 `자동 /rc 요약`으로 누락을 막습니다. |
 | 새 대화를 열 때마다 이전 맥락을 잊어버리거나, 여러 PC/외부 봇과 작업 메모를 나누고 싶음 | **`agy-suite-sync`** *(선택 / Labs)* | 캐시를 깨지 않는 2단 기억장(`MEMORY.md` + `MEMORY_ARCHIVE.md`), 선택형 온디맨드 `MEMORY_PROJECTS.md`, 비동기 Git 동기화, 무서버 `WORK_NOTES.md` 인박스를 제공합니다. |
 
 ---
@@ -37,7 +37,11 @@
    - `/cleanup` 구형 유휴 세션 일괄 안전 아카이브(드라이런 기본, 삭제 API 호출 없음).
    - **`/tokens` 토큰·캐시 낭비 감사(`bin/token-audit.mjs`)**: 포크 중복 제거(`--no-dedup` 해제 가능), 시스템 로컬 시간대 기본 표기 및 `--utc` 지원, 출력 내 시크릿 마스킹, `CRON_WASTE`·`HEAVY_COMPACTION`·`LOW_CACHE_HIT` 등 낭비 신호 탐지.
    - **`/watch` 0-토큰 이벤트 대기 워처(`bin/event-watch.mjs`)**: `command` / `file` / `http` 3가지 모드로 조건 충족 시 종료하며, SSRF/클라우드 IMDS 호스트 차단, 응답 크기 `1MB` 제한, `redirect: 'manual'`, 출력·에러 시크릿 마스킹, 정규식 사전 검증을 기본 적용합니다.
-   - **`/rc` 0-토큰 컨텍스트 복구(`v2.0.0`)**는 `--brief --no-fs-check --out auto`로 실행합니다. 일치하는 원문이 있으면 잘린 발화를 복원하고, 민감 정보를 가리며, 체이닝 검증·다중 파일 타깃 격리·수정 후 미재실행 검증 갭(`VerificationGap`)을 추적합니다. `12,000자` 이하이면서 압축 `3회` 미만(`2회` 압축 시 검증 갭 `0건`)인 완전한 추출본은 직접 대조하고, 초과·누적 압축·검증 갭 승격 시 `Neon High` 이상으로 격리 검토합니다. `/rc opus`는 명시적으로 요청할 때만 사용하며 Git 조회는 기본적으로 꺼져 있습니다.
+   - **`/rc` 0-토큰 컨텍스트 복구(`v2.1.0` · 수동 + `PreInvocation` 자동 복구 훅)**:
+     - **0-토큰 `CHECKPOINT` 감지**: `PreInvocation` 훅이 압축 직후 `CHECKPOINT`를 감지해 토큰 비용 없이 상태를 확인하고, 오류·미지원 환경에서는 즉시 `fail-open`(`{}`)으로 통과합니다.
+     - **2단계 스마트 라우팅**: **Stage 1**(경량 압축)은 메인 흐름을 끊지 않고 무음 병렬 대조를 수행한 뒤 답변 끝에 2~3줄 `자동 /rc 요약` 푸터를 붙입니다. **Stage 2**(`3회+` 누적 압축 또는 검증 갭 동반 `2회+` 압축)는 메인 컨텍스트 오염을 막고 격리된 `research`/`agy -p` 교차 감사를 실행합니다.
+     - **중복 수동 `/rc` 자동 취소**: 직전 턴에 자동 `/rc`가 이미 실행된 직후 습관적으로 `/rc`를 입력하면 불필요한 중복 작업을 자동 취소해 토큰을 아낍니다(`/rc force` 또는 `/rc opus`로 언제든 강제 실행 가능).
+     - **4중 안전 게이트·서킷 브레이커·CLI**: 서브에이전트, 스웜 워커, `antigravity-cli` 헤드리스 실행 등에서는 자동 발동하지 않으며, 연쇄 압축 서킷 브레이커와 세션당 상한(`10회`)으로 무한 루프를 차단합니다. `--report` CLI로 발동·취소 내역을 점검할 수 있고, `AGY_AUTO_RC_DISABLED=1`(또는 `AGY_AUTO_RC=0`)으로 즉시 끌 수 있습니다. 수동 `/rc`는 `--brief --no-fs-check --out auto`와 `12,000자` 기준·`Neon High` 이상 격리 검토·명시적 `/rc opus` 옵트인 규칙을 그대로 유지합니다.
    - `~1.2KB` 초경량 멈춤 방지 수칙(`rules/AGENTS.md`) 및 `/setup` 안내.
 3. **`agy-suite-sync` (`AGY SUITE — Memory & Bridge`, 선택 / Labs)**
    - 캐시 보존형 2단 기억장: 상시 로드되는 `MEMORY.md`(`9,500자` / `18KB` 이하 유지, 초과 시 `SessionStart` 경고) + 온디맨드 `MEMORY_ARCHIVE.md`.
@@ -107,12 +111,14 @@ node install.mjs --uninstall
 # node install.mjs --uninstall --restore-backups
 ```
 
-### 방법 C: `/rc` 스킬만 단독 설치 (AGY SUITE 전체 없이 가볍게 사용)
+### 방법 C: `/rc`만 단독 설치 (AGY SUITE 전체 없이 가볍게 사용)
 
-`plugins/agy-suite-core/skills/rc/` 폴더는 상대 경로(`./scripts/recover-context.mjs`)만 사용하는 자기완결형 스킬입니다. 전체 스위트 대신 `/rc`만 쓰고 싶다면 해당 `rc` 폴더만 복사하면 됩니다.
+무인 자동 복구(`PreInvocation` 훅)까지 포함된 단독 배포판 **`agy-rc-skill-v2.1.0.zip`**을 [최신 릴리스](https://github.com/BBsouS/agy-suite/releases/latest)에서 받아 `node install-rc.mjs`로 설치할 수 있습니다(`agy-suite-core`와 함께 설치해도 공존 중복 방지 로직으로 이중 발동하지 않습니다).
+
+수동 `/rc` 스킬만 파일 복사로 쓰고 싶다면 상대 경로(`./scripts/recover-context.mjs`)만 사용하는 `plugins/agy-suite-core/skills/rc/` 폴더를 그대로 복사하면 됩니다.
 
 ```bash
-# 전역 설치 (모든 워크스페이스에서 /rc 사용)
+# 전역 설치 (모든 워크스페이스에서 수동 /rc 사용)
 # Windows PowerShell:
 Copy-Item -Recurse -Force ".\plugins\agy-suite-core\skills\rc" "$HOME\.gemini\config\skills\rc"
 # macOS / Linux:

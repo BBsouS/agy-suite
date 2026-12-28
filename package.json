@@ -1,9 +1,9 @@
 {
   "name": "agy-suite",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
-  "description": "AGY SUITE v2.1.0 — Modular Antigravity QoL & Observability Suite (Sidecar Reasoning/Compaction/Quota HUD with external local quota dock & Helium support, Stability Doctor, Session Cleanup, /rc Context Recovery, /tokens Audit, /watch Zero-Token Watcher, Cache-Safe 2-Tier Memory & optional MEMORY_PROJECTS.md/Work-Notes Bridge) with zero external dependencies.",
+  "description": "AGY SUITE v2.2.0 — Modular Antigravity QoL & Observability Suite (Sidecar Reasoning/Compaction/Quota HUD with external local quota dock & Helium support, Stability Doctor, Session Cleanup, manual + Automatic /rc PreInvocation auto-recovery hook, /tokens Audit, /watch Zero-Token Watcher, Cache-Safe 2-Tier Memory & optional MEMORY_PROJECTS.md/Work-Notes Bridge) with zero external dependencies.",
   "engines": {
     "node": ">=18.0.0"
   },

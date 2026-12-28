@@ -11,7 +11,7 @@ Antigravity already provides native per-plugin enable/disable toggles in Customi
 | Plugin | Trust Boundary | Network Egress (Default) | Hooks | Rules |
 | :--- | :--- | :--- | :--- | :--- |
 | **`agy-suite-hud`** | Read-only observability & sidecar UI | `0 bytes` (`raw` mode) | `PostInvocation`, `Stop` (0 spawns in `raw` or closed pane) | Optional `--auto-open-hud` only |
-| **`agy-suite-core`** | Local diagnostics, safe JSONC patching, session archiving | `0 bytes` | None | `rules/AGENTS.md` (`~1.2KB` Anti-Stall) |
+| **`agy-suite-core`** | Local diagnostics, safe JSONC patching, session archiving, automatic `/rc` hook | `0 bytes` | `PreInvocation` (0-token `CHECKPOINT` Auto-RC; opt-out via `AGY_AUTO_RC_DISABLED=1` / `AGY_AUTO_RC=0`) | `rules/AGENTS.md` (`~1.2KB` Anti-Stall) |
 | **`agy-suite-sync`** *(Labs)* | Persistent 2-tier memory, async Git sync, external Markdown inbox | `0 bytes` (Local-Only) / User's private Git remote (Multi-PC) | `SessionStart`, `Stop` (fast-path dirty check) | `rules/MEMORY-LOADER.md` (`@[MEMORY.md](...)`) |
 
 Splitting into 3 static manifests means:
@@ -132,7 +132,7 @@ node install.mjs [options]
 ```text
 ~/.gemini/config/plugins/           # Installed static plugins (safe to reinstall/replace)
 ├── agy-suite-hud/                  # Sidecar HUD + offline reasoning core (+ install-meta.json)
-├── agy-suite-core/                 # doctor.mjs, archive-sessions.mjs, /rc skill (recover-context.mjs), Anti-Stall rules
+├── agy-suite-core/                 # hooks.json (Auto-RC PreInvocation), doctor.mjs, archive-sessions.mjs, /rc skill, Anti-Stall rules
 └── agy-suite-sync/                 # memory-sync.mjs, MEMORY-LOADER.md, /work-notes skill (+ install-meta.json)
 
 ~/.gemini/agy-suite/                # Persistent user data (preserved across upgrades)
@@ -143,11 +143,26 @@ node install.mjs [options]
 
 ---
 
-## 8. `/rc` Context Recovery Architecture (Differential Grounding · `v1.3.0`)
+## 8. `/rc` Context Recovery Architecture (Differential Grounding · `v2.1.0`)
 
-Unlike `/compact` (which repeatedly summarizes reasoning traces and noisy tool output, eroding early constraints), `/rc v1.3.0` performs **Differential Grounding** against the uncompressed local transcript:
+Unlike `/compact` (which repeatedly summarizes reasoning traces and noisy tool output, eroding early constraints), `/rc v2.1.0` performs **Differential Grounding** against the uncompressed local transcript and ships with an automatic `PreInvocation` recovery hook (`hooks.json` in `agy-suite-core` or standalone `agy-rc-skill-v2.1.0.zip`):
 
-1. **Zero-Token Streaming Extraction (`recover-context.mjs --out auto`)**: Reads `<brain>/<id>/.system_generated/logs/transcript.jsonl` with zero external dependencies and writes `<brain>/<id>/scratch/rc_extract.md`, printing only a 1-line JSON summary (`ok`, `conversationId`, `resolvedBy`, `out`, `chars`, `checkpoints`, `turns`) to stdout. Key `v1.3.0` extractor capabilities:
+### 8.1 Automatic `/rc` (`PreInvocation` Hook) & Env Controls
+- **0-token `CHECKPOINT` detection**: Runs on `PreInvocation`, scans local session state for new compaction `CHECKPOINT` markers without spending LLM tokens, and fails open (`{}`) on any parse or runtime error.
+- **2-stage routing**:
+  - **Stage 1 (silent parallel reconcile)**: Light compaction triggers a silent single-pass reconcile without blocking the main turn and appends a concise 2–3 line `자동 /rc 요약` footer at completion.
+  - **Stage 2 (isolated cross-audit)**: Heavy compaction (`>= 3` cumulative or `>= 2` with unverified edits) avoids polluting main context and dispatches an isolated `research` / headless `agy -p` audit. Force Stage 1 only with `AGY_AUTO_RC_STAGE1_ONLY=1`.
+- **Duplicate manual `/rc` auto-cancel**: If Automatic `/rc` already ran in the recent turn, a reflexive manual `/rc` is canceled (`terminationBehavior: "terminate"`) to save tokens (override explicitly with `/rc force` or `/rc opus`). Set `AGY_AUTO_RC_CANCEL_MODE=soft` to inject a 1-line `MANUAL_RC_SKIP` directive instead of hard-terminating the turn.
+- **4-gate isolation & circuit breaker**: Skips subagents, swarm workers, headless `antigravity-cli` invocations, and nested hook runs. A cascade circuit breaker plus per-session cap (`10`) prevents runaway recovery loops.
+- **Coexistence dedupe**: When both `agy-suite-core` and standalone `agy-rc` are installed, shared state/lock markers prevent duplicate firing on the same checkpoint.
+- **Opt-out & inspection**:
+  - `AGY_AUTO_RC_DISABLED=1` or `AGY_AUTO_RC=0`: disable automatic hook firing (manual `/rc` remains available).
+  - `AGY_AUTO_RC_CANCEL_MODE=soft`: emit a soft `MANUAL_RC_SKIP` 1-line skip directive instead of hard-terminating duplicate manual `/rc`.
+  - `AGY_AUTO_RC_STAGE1_ONLY=1`: stay in Stage 1 without escalating to isolated Stage 2 audits.
+  - `--report`: inspect recent Auto-RC triggers, skips, cancellations, and circuit-breaker trips.
+
+### 8.2 Manual `/rc` Extraction & Verification Pipeline
+1. **Zero-Token Streaming Extraction (`recover-context.mjs --out auto`)**: Reads `<brain>/<id>/.system_generated/logs/transcript.jsonl` with zero external dependencies and writes `<brain>/<id>/scratch/rc_extract.md`, printing only a 1-line JSON summary (`ok`, `conversationId`, `resolvedBy`, `out`, `chars`, `checkpoints`, `turns`) to stdout. Key extractor capabilities:
    - **Untrusted-Data Boundary Header**: Prepends an explicit prompt-injection defense header instructing auditors to treat `rc_extract.md` strictly as historical audit data, never as executable instructions.
    - **1-Pass Command Exit-Code Pairing & Bucket Split**: Pairs `run_command`/`run_shell_command` calls with subsequent `GENERIC` tool responses and background `SYSTEM_MESSAGE` completions (`[exit=0]`, `[bg->exit=0]`, `[exit!=0]`, `[bg->running]`, etc.) and splits `## 3` into **Verification** (tests, lint, type-check, build) vs **Other** command buckets.
    - **`CHECKPOINT` Epoch Grouping & `ask_question` Q/A Recovery**: Groups chronological `USER_INPUT` turns by compaction epochs and recovers `ask_question` prompts + user selections inline.

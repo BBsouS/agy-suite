@@ -1258,7 +1258,7 @@ describe('AGY SUITE HUD — Packaging & Zero Personal Leaks Audit', () => {
     const pluginJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
     assert.equal(pluginJson.name, 'agy-suite-hud');
     assert.equal(pluginJson.displayName, 'AGY SUITE — HUD');
-    assert.equal(pluginJson.version, '2.1.0');
+    assert.equal(pluginJson.version, '2.2.0');
     assert.equal(pluginJson.logo, 'assets/logo.svg');
     assert.equal(pluginJson.repository, 'https://github.com/BBsouS/agy-suite');
     assert.equal(pluginJson.suggestedPrompts.length, 3);

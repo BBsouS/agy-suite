@@ -1,0 +1,12 @@
+{
+  "agy-suite-auto-rc": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node skills/rc/scripts/auto-rc-hook.mjs",
+        "timeout": 8
+      }
+    ]
+  }
+}
